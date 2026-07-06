@@ -5,7 +5,8 @@
 
 ## Model Builder
 
-The {mod}`~CADETProcess.modelBuilder` module offers classes that simplify the setup of compartment models used in bioreactors and carousel/SMB systems, where multiple columns are used, and their positions are changed dynamically during operation.
+The {mod}`~CADETProcess.modelBuilder` module simplifies the setup of compartment models for bioreactors and zonal rate models for membrane chromatography.
+It also supports carousel and simulated moving bed (SMB) systems, where column positions change during operation.
 
 ```{toctree}
 :maxdepth: 2
@@ -13,6 +14,7 @@ The {mod}`~CADETProcess.modelBuilder` module offers classes that simplify the se
 carousel_builder
 smb_design
 compartment_builder
+zonal_rate_model_builder
 ```
 
 ## Buffer equlibria and pH
