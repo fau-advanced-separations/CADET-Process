@@ -28,6 +28,7 @@ from CADETProcess.dataStructure import (
 )
 from CADETProcess.processModel import (
     BindingBaseClass,
+    ColloidalParticleAdsorption,
     Cstr,
     FlowSheet,
     GeneralRateModel,
@@ -1799,6 +1800,27 @@ adsorption_parameters_map = {
             "ACT_PKAG": "pka_g",
         },
     },
+    "ColloidalParticleAdsorption": {
+        "name": "COLLOIDAL_PARTICLE_ADSORPTION",
+        "parameters": {
+            "IS_KINETIC": "is_kinetic",
+            "CPA_TEMPERATURE": "temperature",
+            "CPA_IONIC_STRENGTH": "ionic_strength",
+            "CPA_PERMITTIVITY": "permittivity",
+            "CPA_LIGAND_DENSITY": "ligand_density",
+            "CPA_LIGAND_CHARGE_FULL": "ligand_charge_full",
+            "CPA_LIGAND_PK": "ligand_pk",
+            "CPA_SPECIFIC_SURFACE_AREA": "specific_surface_area",
+            "CPA_RADIUS": "protein_radius",
+            "CPA_EFFECTIVE_CHARGE_COEF": "effective_charge_coefficients",
+            "CPA_LAT_CHARGE": "lateral_charge",
+            "CPA_PH_REF": "reference_ph",
+            "CPA_DELTA_REF": "delta_ref",
+            "CPA_DELTA_LIN": "delta_linear",
+            "CPA_KKIN": "kinetic_prefactor",
+            "CPA_MAXITER": "max_iterations",
+        },
+    },
 }
 
 inv_adsorption_parameters_map = {
@@ -1827,6 +1849,21 @@ class AdsorptionParameters(ParameterWrapper):
 
     _model_parameters = _adsorption_parameters
     _model_type = "ADSORPTION_MODEL"
+
+    @property
+    def parameters(self) -> dict:
+        """dict: Adsorption parameters in CADET-Core format."""
+        parameters = super().parameters
+        binding = self._wrapped_object
+
+        # CPA reads the proton and the ionic valences from the component system.
+        if isinstance(binding, ColloidalParticleAdsorption):
+            if binding.resolved_proton_index is not None:
+                parameters["CPA_PROTON_IDX"] = binding.resolved_proton_index
+            if binding.ionic_strength_from_charges:
+                parameters["CPA_IONIC_VALENCE"] = binding.resolved_ionic_valence
+
+        return parameters
 
 
 reaction_parameters_map = {

@@ -889,6 +889,10 @@ class Process(EventHandler):
         if not self.flow_sheet.check_connections():
             flag = False
 
+        for unit in self.flow_sheet.units:
+            if not unit.binding_model.check_config():
+                flag = False
+
         if self.cycle_time is None:
             warn("Cycle time is not set")
             flag = False

@@ -37,6 +37,7 @@ BOUND_STATES = {
     "HICWaterOnHydrophobicSurfaces": [0, 1],
     "MultiComponentColloidal": [0, 1],
     "AffinityComplexTitration": [0, 1],
+    "ColloidalParticleAdsorption": [0, 1],
     # Salt binds in one state; a single protein state leaves no rate between states.
     "SimplifiedMultistateStericMassAction": [1, 2],
 }
@@ -90,7 +91,26 @@ SIMPLIFIED_MSSMA_PARAMETERS = {
     "quadratic_exchange_sw": [0, -0.2],
     "capacity": 100,
 }
+# Protein values of CADET-Core's CPA reference test (Briskot, Fig. 2b); the proton leads.
+CPA_PARAMETERS = {
+    "proton_index": 0,
+    "temperature": 298.15,
+    "ionic_strength": 69.97,
+    "permittivity": 78.3,
+    "ligand_density": 1.47e-6,
+    "ligand_charge_full": 0.0,
+    "ligand_pk": 2.3,
+    "reference_ph": 5.0,
+    "specific_surface_area": [0, 1.8e8],
+    "protein_radius": [0, 5.5e-9],
+    "effective_charge_coefficients": [0, 111.79],
+    "lateral_charge": [0, 61.87],
+    "delta_ref": [0, 9.120108393559096e-05],
+    "delta_linear": [0, 0],
+    "kinetic_prefactor": [0, 8.44e7],
+}
 REFERENCE_PARAMETERS = {
+    "ColloidalParticleAdsorption": CPA_PARAMETERS,
     "MultiComponentColloidal": COLLOIDAL_PARAMETERS,
     "SimplifiedMultistateStericMassAction": SIMPLIFIED_MSSMA_PARAMETERS,
 }

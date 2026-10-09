@@ -2,9 +2,11 @@ import unittest
 
 import numpy
 import pytest
+from CADETProcess import CADETProcessError
 from CADETProcess.processModel import (
     BiLangmuir,
     BindingBaseClass,
+    ColloidalParticleAdsorption,
     ComponentSystem,
     GeneralizedIonExchange,
     HICConstantWaterActivity,
@@ -99,11 +101,21 @@ class Test_Binding(unittest.TestCase):
         }
         binding_classes.pop("BindingBaseClass")
 
+        # Parameters the adapter converts itself instead of mapping them one to one.
+        converted_parameters = {
+            "ColloidalParticleAdsorption": {
+                "proton_index",
+                "ionic_valence",
+                "ionic_strength_from_charges",
+            },
+        }
+
         for name, cls in binding_classes.items():
             self.assertIn(name, adsorption_parameters_map)
             map = adsorption_parameters_map[name]
+            parameters = set(cls._parameters) - converted_parameters.get(name, set())
             try:
-                assert set(cls._parameters) == set(
+                assert parameters == set(
                     map["parameters"].values()
                 )  # This needs to compare to .values
             except AssertionError:
@@ -113,6 +125,106 @@ class Test_Binding(unittest.TestCase):
                     "and these parameters in binding.py missing: "
                     f"{set(map['parameters'].values()) - set(cls._parameters)}"
                 )
+
+    def test_colloidal_particle_adsorption_config(self):
+        component_system = ComponentSystem()
+        component_system.add_component("Protein A")
+        component_system.add_component("H+", charge=1)
+        component_system.add_component("Protein B")
+        model = ColloidalParticleAdsorption(
+            component_system, effective_charge_polynomial_degree=1
+        )
+        model.temperature = 298.15
+        model.ionic_strength = 100
+        model.permittivity = 78.5
+        model.ligand_density = 1e-6
+        model.ligand_charge_full = 1
+        model.ligand_pk = 7
+        model.specific_surface_area = [1e7, 0, 1e7]
+        model.protein_radius = [3e-9, 0, 4e-9]
+        model.effective_charge_coefficient_0 = [5, 0, 6]
+        model.effective_charge_coefficient_1 = [-1, 0, -2]
+        model.lateral_charge = [5, 0, 6]
+        model.reference_ph = 7
+        model.delta_ref = [0.1, 0, 0.2]
+        model.delta_linear = [1, 0, 2]
+        model.kinetic_prefactor = [1, 0, 2]
+
+        self.assertTrue(model.check_config())
+        self.assertEqual(model.bound_states, [1, 0, 1])
+
+        config = AdsorptionParameters(model).parameters
+        self.assertEqual(config["ADSORPTION_MODEL"], "COLLOIDAL_PARTICLE_ADSORPTION")
+        self.assertEqual(config["CPA_PROTON_IDX"], 1)
+        self.assertEqual(config["CPA_IONIC_STRENGTH"], 100)
+        self.assertEqual(config["CPA_EFFECTIVE_CHARGE_COEF"], [5, 0, 6, -1, 0, -2])
+        self.assertNotIn("CPA_IONIC_VALENCE", config)
+        self.assertEqual(model.get_effective_charge_coefficient(1), [-1, 0, -2])
+        self.assertEqual(model.effective_charge_coefficient_0, [5, 0, 6])
+        self.assertFalse(hasattr(model, "effective_charge_coefficient_2"))
+
+        model.effective_charge_polynomial_degree = 4
+        model.effective_charge_coefficient_4 = [0.5, 0, -0.5]
+        self.assertEqual(model.get_effective_charge_coefficient(2), [0, 0, 0])
+        self.assertEqual(
+            AdsorptionParameters(model).parameters["CPA_EFFECTIVE_CHARGE_COEF"],
+            [5, 0, 6, -1, 0, -2, 0, 0, 0, 0, 0, 0, 0.5, 0, -0.5],
+        )
+
+        with self.assertRaises(ValueError):
+            model.set_effective_charge_coefficient(5, [1, 2, 3])
+
+        with self.assertRaises(ValueError):
+            model.set_effective_charge_coefficient(2, [1, 2])
+
+        with self.assertRaises(ValueError):
+            model.temperature = 0
+
+        with self.assertRaises(CADETProcessError):
+            model.bound_states = [1, 1, 1]
+
+    def test_colloidal_particle_adsorption_ionic_strength_from_charges(self):
+        component_system = ComponentSystem()
+        component_system.add_component("Protein")
+        component_system.add_component("H+", charge=1)
+        component_system.add_component("Cl-", charge=-1)
+        model = ColloidalParticleAdsorption(component_system)
+        model.ionic_strength = 100
+        model.ionic_strength_from_charges = True
+
+        config = AdsorptionParameters(model).parameters
+        self.assertEqual(config["CPA_IONIC_VALENCE"], [0, 1, -1])
+        self.assertEqual(config["CPA_IONIC_STRENGTH"], 100)
+
+        model.ionic_valence = [0, 1, 0]
+        config = AdsorptionParameters(model).parameters
+        self.assertEqual(config["CPA_IONIC_VALENCE"], [0, 1, 0])
+
+        model.ionic_strength_from_charges = False
+        self.assertNotIn("CPA_IONIC_VALENCE", AdsorptionParameters(model).parameters)
+
+    def test_colloidal_particle_adsorption_proton(self):
+        component_system = ComponentSystem(["Protein", "Proton"])
+        model = ColloidalParticleAdsorption(component_system)
+        with self.assertWarnsRegex(UserWarning, "No proton species"):
+            self.assertFalse(model.check_config())
+
+        model.proton_index = 1
+        self.assertTrue(model.check_config())
+        self.assertEqual(AdsorptionParameters(model).parameters["CPA_PROTON_IDX"], 1)
+
+        model.ionic_strength_from_charges = True
+        with self.assertWarnsRegex(UserWarning, "declared proton charge"):
+            self.assertFalse(model.check_config())
+
+        model.ionic_valence = [0, 1]
+        self.assertTrue(model.check_config())
+
+    def test_colloidal_particle_adsorption_incomplete_charge_rows(self):
+        model = ColloidalParticleAdsorption(ComponentSystem(["H+", "Protein"]))
+        model.effective_charge_coefficients = [1, 2, 3]
+        with self.assertWarnsRegex(UserWarning, "complete rows"):
+            self.assertFalse(model.check_config())
 
     def test_get_parameters(self):
         parameters_expected = {
@@ -237,3 +349,33 @@ def test_simplified_mssma_writes_salt_characteristic_charge():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_process_check_config_includes_binding_model(monkeypatch):
+    from CADETProcess.processModel import Cstr, FlowSheet, Inlet, Outlet, Process
+
+    component_system = ComponentSystem(2)
+    inlet = Inlet(component_system, name="inlet")
+    inlet.flow_rate = 1e-6
+    cstr = Cstr(component_system, name="cstr")
+    cstr.init_liquid_volume = 1e-3
+    cstr.const_solid_volume = 1e-4
+    binding_model = Langmuir(component_system, name="langmuir")
+    binding_model.adsorption_rate = [1, 1]
+    binding_model.desorption_rate = [1, 1]
+    binding_model.capacity = [1, 1]
+    cstr.binding_model = binding_model
+    outlet = Outlet(component_system, name="outlet")
+
+    flow_sheet = FlowSheet(component_system)
+    for unit in (inlet, cstr, outlet):
+        flow_sheet.add_unit(unit)
+    flow_sheet.add_connection(inlet, cstr)
+    flow_sheet.add_connection(cstr, outlet)
+    process = Process(flow_sheet, name="process")
+    process.cycle_time = 10
+
+    assert process.check_config()
+
+    monkeypatch.setattr(Langmuir, "check_config", lambda self: False)
+    assert not process.check_config()
