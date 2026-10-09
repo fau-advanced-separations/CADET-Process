@@ -1,4 +1,5 @@
 from typing import Any, Optional
+from warnings import warn
 
 import numpy as np
 
@@ -6,6 +7,7 @@ from CADETProcess import CADETProcessError
 from CADETProcess.dataStructure import (
     Bool,
     Float,
+    FloatList,
     PositiveFloat,
     RangedInteger,
     SizedFloatList,
@@ -48,6 +50,7 @@ __all__ = [
     "HICWaterOnHydrophobicSurfaces",
     "MultiComponentColloidal",
     "AffinityComplexTitration",
+    "ColloidalParticleAdsorption",
 ]
 
 
@@ -159,6 +162,17 @@ class BindingBaseClass(Structure):
     def n_bound_states(self) -> int:
         """int: Number of bound states."""
         return sum(self.bound_states)
+
+    def check_config(self) -> bool:
+        """
+        Check constraints between parameters that descriptors cannot express.
+
+        Returns
+        -------
+        bool
+            True if the binding model is configured consistently. False otherwise.
+        """
+        return True
 
     def __repr__(self) -> str:
         """str: String representation of the binding model."""
@@ -1414,3 +1428,263 @@ class AffinityComplexTitration(BindingBaseClass):
         "pka_a",
         "pka_g",
     ]
+
+
+PROTON_SPECIES_NAMES = ("H^+", "H+", "$H^+$")
+
+
+class ColloidalParticleAdsorption(BindingBaseClass):
+    """
+    Colloidal particle adsorption with a non-binding proton component.
+
+    The proton concentration determines pH. The proton is the species named
+    ``H+``, ``H^+`` or ``$H^+$`` unless `proton_index` is set explicitly.
+
+    Effective charge coefficients are ordered by increasing polynomial power,
+    with one entry per component in each row, including non-binding components.
+    Set `effective_charge_polynomial_degree` and then assign each row through
+    `effective_charge_coefficient_0`, `effective_charge_coefficient_1`, etc.
+    Order 0 is constant, order 1 is linear, and order 2 is quadratic.
+
+    The ionic strength is the fixed `ionic_strength` unless
+    `ionic_strength_from_charges` is True. Then CADET-Core computes it from the
+    pore-phase concentrations and the ionic valences, and applies the Davies
+    activity correction to the proton. The valences are the species charges of
+    the component system unless `ionic_valence` is set. Species without a
+    declared charge do not contribute; the proton's charge must be declared.
+    Protein charges belong to the effective charge polynomial; to keep a declared
+    protein charge out of the ionic strength, set `ionic_valence` with 0 for it.
+
+    Attributes
+    ----------
+    temperature : float
+        Absolute temperature in K.
+    ionic_strength : float
+        Ionic strength of the mobile phase in mol/m^3. CADET-Core requires it
+        even when `ionic_strength_from_charges` is True, and then ignores it.
+    ionic_strength_from_charges : bool
+        Whether to compute the ionic strength from the species charges.
+        The default is False.
+    permittivity : float
+        Relative permittivity of the solvent.
+    ligand_density : unsigned float
+        Ligand surface density in mol/m².
+    ligand_charge_full : unsigned float
+        Charge of the fully protonated ligand.
+    ligand_pk : float
+        Ligand dissociation constant.
+    specific_surface_area : list of unsigned floats
+        Adsorber surface per skeleton volume in 1/m. Length is `n_comp`.
+    protein_radius : list of unsigned floats
+        Protein radius in m. Length is `n_comp`.
+    effective_charge_coefficients : list of floats
+        Polynomial-order-row-major protein charge coefficients. Length is a
+        positive multiple of `n_comp`.
+    effective_charge_polynomial_degree : unsigned integer
+        Highest polynomial power. Inferred from the coefficients when set.
+    lateral_charge : list of floats
+        Lateral protein charge. Length is `n_comp`.
+    reference_ph : unsigned float
+        Reference pH for the protein charge polynomial.
+    delta_ref : list of unsigned floats
+        Reference interaction layer parameter. Length is `n_comp`.
+    delta_linear : list of unsigned floats
+        Slope of log10(delta) with surface charge density. Length is `n_comp`.
+    kinetic_prefactor : list of unsigned floats
+        Kinetic prefactor in 1/s. Length is `n_comp`.
+    proton_index : unsigned integer, optional
+        Index of the non-binding proton component. If None, the proton is found
+        by its species name.
+    ionic_valence : list of integers, optional
+        Ionic valences used when `ionic_strength_from_charges` is True.
+        Length is `n_comp`. If None, the species charges are used.
+    max_iterations : unsigned integer
+        Maximum adsorber surface potential iterations. Defaults to 100.
+    """
+
+    temperature = PositiveFloat()
+    ionic_strength = PositiveFloat()
+    ionic_strength_from_charges = Bool(default=False)
+    permittivity = PositiveFloat()
+    ligand_density = UnsignedFloat()
+    ligand_charge_full = UnsignedFloat()
+    ligand_pk = PositiveFloat()
+    specific_surface_area = SizedUnsignedList(size="n_comp")
+    protein_radius = SizedUnsignedList(size="n_comp")
+    effective_charge_coefficients = FloatList()
+    lateral_charge = SizedFloatList(size="n_comp")
+    reference_ph = UnsignedFloat()
+    delta_ref = SizedUnsignedList(size="n_comp")
+    delta_linear = SizedUnsignedList(size="n_comp")
+    kinetic_prefactor = SizedUnsignedList(size="n_comp")
+    proton_index = UnsignedInteger(is_optional=True)
+    ionic_valence = SizedRangedIntegerList(size="n_comp", is_optional=True)
+    max_iterations = RangedInteger(lb=1, default=100)
+
+    _parameters = [
+        "temperature",
+        "ionic_strength",
+        "ionic_strength_from_charges",
+        "permittivity",
+        "ligand_density",
+        "ligand_charge_full",
+        "ligand_pk",
+        "specific_surface_area",
+        "protein_radius",
+        "effective_charge_coefficients",
+        "lateral_charge",
+        "reference_ph",
+        "delta_ref",
+        "delta_linear",
+        "kinetic_prefactor",
+        "proton_index",
+        "ionic_valence",
+        "max_iterations",
+    ]
+
+    def __init__(
+        self,
+        component_system: ComponentSystem,
+        name: Optional[str] = None,
+        *args: Any,
+        effective_charge_polynomial_degree: Optional[int] = None,
+        **kwargs: Any,
+    ) -> None:
+        """Initialize the CPA model."""
+        super().__init__(component_system, name, *args, **kwargs)
+        if effective_charge_polynomial_degree is not None:
+            self.effective_charge_polynomial_degree = effective_charge_polynomial_degree
+
+    @property
+    def resolved_proton_index(self) -> Optional[int]:
+        """int: Index of the proton, explicit or found by species name; None if neither."""
+        if self.proton_index is not None:
+            return self.proton_index
+        species = self.component_system.species
+        for name in PROTON_SPECIES_NAMES:
+            if name in species:
+                return species.index(name)
+        return None
+
+    @property
+    def resolved_ionic_valence(self) -> Optional[list[int]]:
+        """list[int]: Valences, explicit or species charges with undeclared as 0."""
+        if not self.ionic_strength_from_charges:
+            return None
+        if self.ionic_valence is not None:
+            return list(self.ionic_valence)
+        return [0 if z is None else z for z in self.component_system.charges]
+
+    @property
+    def effective_charge_polynomial_degree(self) -> Optional[int]:
+        """int: Highest power of the effective charge polynomial, if configured."""
+        coefficients = self.effective_charge_coefficients
+        if coefficients is None:
+            return None
+        if len(coefficients) < self.n_comp or len(coefficients) % self.n_comp != 0:
+            raise ValueError("Effective charge coefficients must contain complete rows.")
+        return len(coefficients) // self.n_comp - 1
+
+    @effective_charge_polynomial_degree.setter
+    def effective_charge_polynomial_degree(self, degree: int) -> None:
+        if not isinstance(degree, int) or degree < 0:
+            raise ValueError("Effective charge polynomial degree must be non-negative.")
+        size = (degree + 1) * self.n_comp
+        coefficients = (self.effective_charge_coefficients or [])[:size]
+        self.effective_charge_coefficients = coefficients + [0.0] * (size - len(coefficients))
+
+    def get_effective_charge_coefficient(self, order: int) -> list[float]:
+        """Return one component vector of the charge polynomial."""
+        degree = self.effective_charge_polynomial_degree
+        if degree is None or not isinstance(order, int) or not 0 <= order <= degree:
+            raise ValueError("Effective charge order is outside the configured degree.")
+        start = order * self.n_comp
+        return self.effective_charge_coefficients[start:start + self.n_comp]
+
+    def set_effective_charge_coefficient(self, order: int, values: list[float]) -> None:
+        """Set one component vector of the charge polynomial."""
+        degree = self.effective_charge_polynomial_degree
+        if degree is None or not isinstance(order, int) or not 0 <= order <= degree:
+            raise ValueError("Effective charge order is outside the configured degree.")
+        values = np.asarray(values, dtype=float)
+        if values.shape != (self.n_comp,):
+            raise ValueError(f"Expected {self.n_comp} effective charge coefficients.")
+        start = order * self.n_comp
+        coefficients = self.effective_charge_coefficients.copy()
+        coefficients[start:start + self.n_comp] = values.tolist()
+        self.effective_charge_coefficients = coefficients
+
+    def __getattr__(self, name: str) -> list[float]:
+        """Return a charge coefficient vector by its numbered attribute name."""
+        prefix = "effective_charge_coefficient_"
+        if name.startswith(prefix):
+            order = name[len(prefix):]
+            if order.isdecimal() and str(int(order)) == order:
+                degree = self.effective_charge_polynomial_degree
+                if degree is not None and int(order) <= degree:
+                    return self.get_effective_charge_coefficient(int(order))
+        raise AttributeError(f"{type(self).__name__} object has no attribute {name}")
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Set a charge coefficient vector by its numbered attribute name."""
+        prefix = "effective_charge_coefficient_"
+        if name.startswith(prefix):
+            order = name[len(prefix):]
+            if order.isdecimal() and str(int(order)) == order:
+                self.set_effective_charge_coefficient(int(order), value)
+                return
+        super().__setattr__(name, value)
+
+    @property
+    def non_binding_component_indices(self) -> list[int]:
+        """list[int]: Index of the non-binding proton component, once known."""
+        proton_index = self.resolved_proton_index
+        return [] if proton_index is None else [proton_index]
+
+    def check_config(self) -> bool:
+        """
+        Check constraints between parameters that descriptors cannot express.
+
+        Returns
+        -------
+        bool
+            True if the binding model is configured consistently. False otherwise.
+        """
+        flag = True
+
+        if self.n_comp < 2:
+            warn(f"{self}: CPA needs a proton and at least one other component.")
+            flag = False
+
+        proton_index = self.resolved_proton_index
+        if proton_index is None:
+            warn(
+                f"{self}: No proton species found; set proton_index or name a "
+                f"species one of {', '.join(PROTON_SPECIES_NAMES)}."
+            )
+            flag = False
+        elif proton_index >= self.n_comp:
+            warn(f"{self}: proton_index {proton_index} exceeds the component count.")
+            flag = False
+        elif (
+            self.ionic_strength_from_charges
+            and self.ionic_valence is None
+            and self.component_system.charges[proton_index] is None
+        ):
+            warn(
+                f"{self}: ionic_strength_from_charges needs a declared proton charge; "
+                "without it, CADET-Core skips the activity correction."
+            )
+            flag = False
+
+        coefficients = self.effective_charge_coefficients
+        if coefficients is not None and (
+            len(coefficients) < self.n_comp or len(coefficients) % self.n_comp != 0
+        ):
+            warn(
+                f"{self}: effective_charge_coefficients needs complete rows of "
+                f"{self.n_comp} values, got {len(coefficients)}."
+            )
+            flag = False
+
+        return flag
