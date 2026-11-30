@@ -13,7 +13,7 @@ from CADETProcess.dataStructure import (
 
 cpu_count = multiprocessing.cpu_count()
 
-__all__ = ["ParallelizationBackendBase", "SequentialBackend", "Joblib", "Pathos",]
+__all__ = ["ParallelizationBackendBase", "SequentialBackend", "Joblib", "Pathos"]
 
 
 class ParallelizationBackendBase(Structure):
@@ -124,8 +124,6 @@ class SequentialBackend(ParallelizationBackendBase):
 
 try:
     from joblib import Parallel, delayed
-
-    __all__.append("Joblib")
 except ModuleNotFoundError:
     pass
 
@@ -176,8 +174,6 @@ class Joblib(ParallelizationBackendBase):
 
 try:
     import pathos
-
-    __all__.append("Pathos")
 except ModuleNotFoundError:
     pass
 

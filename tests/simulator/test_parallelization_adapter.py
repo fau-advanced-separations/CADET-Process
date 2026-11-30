@@ -7,6 +7,7 @@ import unittest
 
 from CADETProcess import settings
 from CADETProcess.optimization import U_NSGA3, SequentialBackend
+from CADETProcess.optimization.parallelizationBackend import __all__ as backend_exports
 from CADETProcess.simulator import Cadet
 
 from tests.optimization.conftest import (
@@ -39,6 +40,10 @@ cpu_count = multiprocessing.cpu_count()
 
 class TestParallelizationBackend(unittest.TestCase):
     """Test initializing parallelization backends and n_cores attribute."""
+
+    def test_backend_exports_are_unique(self):
+        for name in ("Joblib", "Pathos"):
+            self.assertEqual(backend_exports.count(name), 1)
 
     def test_n_cores(self):
         with self.assertRaises(ValueError):
