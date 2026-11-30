@@ -410,6 +410,38 @@ def test_explicit_bad_metrics_of_maximized_objective_is_kept():
     np.testing.assert_equal(op.evaluate_objectives([0.5]), [0])
 
 
+@pytest.mark.parametrize("comparison_operator", ["le", "ge"])
+def test_failed_nonlinear_constraint_is_infeasible(comparison_operator):
+    op = OptimizationProblem("err", use_diskcache=False)
+    op.add_variable("x", lb=0, ub=1, targets=None)
+
+    def constraint(x):
+        raise CADETProcessError("solver failed")
+
+    op.add_nonlinear_constraint(
+        constraint, bounds=0.95, comparison_operator=comparison_operator
+    )
+
+    np.testing.assert_equal(
+        op.evaluate_nonlinear_constraints_violation([0.5]), [np.inf]
+    )
+    assert not op.check_nonlinear_constraints([0.5])
+
+
+def test_explicit_bad_metrics_of_lower_bound_constraint_is_kept():
+    op = OptimizationProblem("err", use_diskcache=False)
+    op.add_variable("x", lb=0, ub=1, targets=None)
+
+    def purity(x):
+        raise CADETProcessError("solver failed")
+
+    op.add_nonlinear_constraint(
+        purity, bounds=0.95, comparison_operator="ge", bad_metrics=0
+    )
+
+    np.testing.assert_equal(op.evaluate_nonlinear_constraints([0.5]), [0])
+
+
 def test_evaluate_objectives_programming_error_raises():
     """An unexpected exception in an objective surfaces instead of scoring bad."""
     op = OptimizationProblem("err", use_diskcache=False)
