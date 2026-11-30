@@ -1719,7 +1719,9 @@ class OptimizationProblem(Problem):
         minimize : bool
             When False, the metric is a maximization objective.
         bad_metrics : float or list of floats, optional
-            Fallback values returned on evaluation failure.
+            Fallback values returned on evaluation failure, in the
+            objective's own direction. Defaults to the worst value: ``inf``
+            when minimizing, ``-inf`` when maximizing.
         evaluation_objects : {-1, None, object, list}
             Which evaluation objects to use.  ``-1`` (default) uses all
             current and future objects; ``None`` passes *x* directly. Declaration
@@ -1782,6 +1784,10 @@ class OptimizationProblem(Problem):
         metric_objs = eval_objs if resolved_per_case else []
         metric = self._build_metric(name, n_objectives, base_labels, metric_objs)
         annotation = self._metric_space.add_objective(metric, minimize=minimize)
+        if bad_metrics is None and not minimize:
+            # Maximized values are negated for the optimizer; -inf becomes
+            # +inf there, so a failure ranks worst in both directions.
+            bad_metrics = -np.inf
 
         # Register the objective itself as a pipeline node: the DAG owns the
         # computation, the annotation is a view over the output.
