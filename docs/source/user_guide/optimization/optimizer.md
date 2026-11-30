@@ -22,6 +22,19 @@ The {class}`~CADETProcess.optimization.OptimizerBase` provides a unified interfa
 It is responsible for converting the {class}`~CADETProcess.optimization.OptimizationProblem` to the specific API of the external optimizer.
 Currently, adapters to {class}`Scipy's <CADETProcess.optimization.SciPyInterface>` optimization suite {cite}`SciPyContributors2020`, {class}`IPOPT <CADETProcess.optimization.IPOPT>`, {class}`Pymoo <CADETProcess.optimization.PymooInterface>` {cite}`pymoo2020`, {class}`Ax <CADETProcess.optimization.AxInterface>` {cite}`ax`, and {class}`BoFire <CADETProcess.optimization.BoFire>` are implemented, all of which are published under open source licenses that allow for academic as well as commercial use.
 
+The Ax optimizers are deprecated in v0.13 and will be removed in v0.14.
+Use {class}`~CADETProcess.optimization.BoFire` for Bayesian optimization instead.
+Install it with `pip install 'CADET-Process[bofire]'` in an environment without the `ax` extra, since the two extras require incompatible versions of BoTorch.
+
+| Deprecated optimizer | Replacement |
+| --- | --- |
+| `GPEI`, `BotorchModular` | `BoFire(strategy="sobo")` |
+| `NEHVI` | `BoFire(strategy="mobo")` |
+| `qNParEGO` | `BoFire(strategy="qparego")` |
+
+These strategies cover the same categories of optimization, with different models and acquisition settings.
+Start a new BoFire run when migrating; resuming an Ax checkpoint with BoFire has not been validated.
+
 Before the optimization can be run, the optimizer needs to be initialized and configured.
 All implementations share the following options:
 

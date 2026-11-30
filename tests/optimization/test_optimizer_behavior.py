@@ -13,16 +13,6 @@ from CADETProcess.optimization import (
     TrustConstr,
 )
 
-skip_ax = False
-try:
-    from CADETProcess.optimization import (
-        GPEI,
-        NEHVI,
-        qNParEGO,
-    )
-except ImportError:
-    skip_ax = True
-
 skip_ipopt = False
 try:
     from CADETProcess.optimization import IPOPT
@@ -135,30 +125,6 @@ class U_NSGA3(U_NSGA3):
     n_max_gen = 20  # before used 100 generations --> this did not improve the fit
 
 
-if not skip_ax:
-
-    class GPEI(GPEI):
-        cv_lincon_tol = CV_LINCON_TOL
-        n_init_evals = 40
-        early_stopping_improvement_bar = 1e-4
-        early_stopping_improvement_window = 10
-        n_max_evals = 50
-
-    class NEHVI(NEHVI):
-        cv_lincon_tol = CV_LINCON_TOL
-        n_init_evals = 50
-        early_stopping_improvement_bar = 1e-4
-        early_stopping_improvement_window = 10
-        n_max_evals = 60
-
-    class qNParEGO(qNParEGO):
-        cv_lincon_tol = CV_LINCON_TOL
-        n_init_evals = 50
-        early_stopping_improvement_bar = 1e-4
-        early_stopping_improvement_window = 10
-        n_max_evals = 70
-
-
 # %% Test problem factory
 
 
@@ -197,28 +163,6 @@ params = [
 
 if not skip_ipopt:
     params.append(IPOPT)
-
-if not skip_ax:
-    params.extend(
-        [
-            GPEI,
-            NEHVI,
-            qNParEGO,
-        ]
-    )
-    EXCLUDE_COMBINATIONS.append(
-        (GPEI, Rosenbrock, "cannot solve problem with enough accuracy fast enough.")
-    )
-
-    # this helps to test optimizers for hard problems
-    NON_DEFAULT_PARAMETERS.append(
-        (NEHVI, LinearConstraintsMooTestProblem, {"n_init_evals": 20, "n_max_evals": 40})
-    )
-    # 50 Sobol + 20 BO trials leaves the front too sparse at the extremes;
-    # shift budget towards model-guided trials for better front coverage.
-    NON_DEFAULT_PARAMETERS.append(
-        (qNParEGO, NonlinearConstraintsMooTestProblem, {"n_init_evals": 20, "n_max_evals": 100})
-    )
 
 
 @pytest.fixture(params=params)
