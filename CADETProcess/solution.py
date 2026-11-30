@@ -1890,21 +1890,15 @@ def _plot_solution_1D(
     tuple[plt.Figure, plt.Axes | tuple[plt.Axes]]
         The Matplotlib Figure and Axes objects.
     """
+    if secondary_axes is not None and not isinstance(secondary_axes, list):
+        secondary_axes = [secondary_axes]
+
     if ax is None:
         # Create a new figure and primary axis
         fig, primary_ax = plotting.setup_figure(**setup_figure_kwargs)
 
-        # Initialize list for secondary axes
-        sec_axes = []
-        # Ensure secondary_axes is iterable
-        if secondary_axes is not None:
-            if not isinstance(secondary_axes, list):
-                secondary_axes = [secondary_axes]
-
-            # Create twin axes for each secondary axis
-            for i, sec_axis in enumerate(secondary_axes):
-                a = primary_ax.twinx()
-                sec_axes.append(a)
+        # Create one twin axis per secondary axis
+        sec_axes = [primary_ax.twinx() for _ in secondary_axes or []]
     else:
         # Use provided axes
         if isinstance(ax, tuple):
@@ -1915,6 +1909,13 @@ def _plot_solution_1D(
             sec_axes = []
 
         fig = primary_ax.get_figure()
+
+        if len(sec_axes) < len(secondary_axes or []):
+            raise ValueError(
+                f"Got {len(secondary_axes)} secondary axes but only "
+                f"{len(sec_axes)} twin axes in `ax`; pass one twin axis per "
+                f"`SecondaryAxis` after the primary axis."
+            )
 
     # Plot data
     sol = solution.solution
@@ -2004,11 +2005,11 @@ def _plot_solution_1D(
             primary_ax.set_ylim(ylim)
 
         # Update secondary axis Layout
-        for sec_axis in secondary_axes or []:
+        for sec_axis, axis in zip(secondary_axes or [], sec_axes):
             if sec_axis.ylabel is not None:
-                a.set_ylabel(sec_axis.ylabel)
+                axis.set_ylabel(sec_axis.ylabel)
             if sec_axis.ylim is not None:
-                a.set_ylim(sec_axis.ylim)
+                axis.set_ylim(sec_axis.ylim)
 
         plotting.offset_secondary_yaxes(primary_ax)
 
