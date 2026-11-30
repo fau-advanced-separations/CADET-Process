@@ -3,6 +3,9 @@ from abc import abstractmethod
 from collections.abc import Iterable
 from typing import Any
 
+import pathos
+from joblib import Parallel, delayed
+
 from CADETProcess.dataStructure import (
     Constant,
     RangedInteger,
@@ -122,12 +125,6 @@ class SequentialBackend(ParallelizationBackendBase):
         return results
 
 
-try:
-    from joblib import Parallel, delayed
-except ModuleNotFoundError:
-    pass
-
-
 class Joblib(ParallelizationBackendBase):
     """
     Parallelization backend implementation using joblib.
@@ -170,12 +167,6 @@ class Joblib(ParallelizationBackendBase):
         from joblib.externals.loky import get_reusable_executor
 
         get_reusable_executor().shutdown(wait=True)
-
-
-try:
-    import pathos
-except ModuleNotFoundError:
-    pass
 
 
 @deprecated(deprecated_in="0.13", removed_in="0.14", use="Joblib")
