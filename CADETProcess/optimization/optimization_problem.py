@@ -13,7 +13,7 @@ import math
 import re
 import shutil
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional
 
@@ -209,18 +209,16 @@ class _MetricRecord:
 def _adapt_root_input(parameter_space: ParameterSpace, value: Any) -> Any:
     """Adapt a pipeline root input for user callables.
 
-    Root nodes receive the evaluation object, or, in the
-    zero-evaluation-object mode, the named assignment itself.  User callables
-    on free-variable problems are written against the numeric vector, so a
-    Mapping root input is converted to the physical x vector (independent
-    parameters in registration order).  The conversion is optimizer policy;
-    the pipeline itself stays purely named.
+    With registered cases, root callables receive the case as supplied,
+    including dictionaries. With no cases, convert the named assignment
+    to a numeric vector of independent parameters in registration order.
+    This conversion belongs to ``OptimizationProblem``.
 
     Module-level on purpose: node closures are pickled per node by pipefunc
     (fresh cloudpickle pass, no shared memo), so they must not capture the
     ``OptimizationProblem``, which references the pipeline and would recurse.
     """
-    if isinstance(value, Mapping):
+    if not parameter_space.cases:
         return np.array(
             [value[p.name] for p in parameter_space.independent_parameters],
             dtype=float,
@@ -2281,20 +2279,16 @@ class OptimizationProblem(Problem):
         except (ValueError, TypeError):
             sig_params = set()
 
-        def _case(obj: Any) -> Any:
-            # Without cases, the root carries the assignment, not a case.
-            return None if isinstance(obj, Mapping) else obj
-
         def callback_node(value: Any, contexts: Any = None) -> Any:
             if is_root:
-                evaluation_object = _case(value)
+                evaluation_object = value if space.cases else None
                 value = _adapt_root_input(space, value)
-            elif not with_cases:
+            elif not with_cases or not space.cases:
                 evaluation_object = None
             elif per_case:
-                evaluation_object = _case(contexts.obj)
+                evaluation_object = contexts.obj
             else:
-                cases = [_case(ctx.obj) for ctx in contexts]
+                cases = [ctx.obj for ctx in contexts]
                 evaluation_object = (
                     None if any(case is None for case in cases) else cases
                 )
@@ -2344,7 +2338,7 @@ class OptimizationProblem(Problem):
                 )
                 func = self._evaluator_func_by_name[ev_name]
                 if prev is None:
-                    # Root evaluator: adapt a Mapping root input to x on
+                    # Root evaluator: adapt the named assignment to x on
                     # free-variable problems.  Captures the space, not self.
                     def func(
                         value: Any,

@@ -1728,6 +1728,60 @@ def test_property_accessors(op_scalar):
 # ── Callbacks ────────────────────────────────────────────────────────────────
 
 
+def test_registered_dictionary_reaches_objective():
+    problem = OptimizationProblem("dictionary_case")
+    problem.add_evaluation_object({"target": 2.0})
+    problem.add_variable("x", targets=None, lb=0, ub=10)
+
+    def score(case):
+        return case["target"]
+
+    problem.add_objective(score)
+
+    np.testing.assert_allclose(problem.evaluate_objectives([1.0]), [2.0])
+
+
+@pytest.mark.parametrize("mode", ["root", "per_case", "collector"])
+def test_registered_dictionary_reaches_callback(mode):
+    case = {"target": 2.0}
+    equal_case = {"target": 2.0}
+    problem = OptimizationProblem("dictionary_callback")
+    problem.add_variable("x", targets=None, lb=0, ub=10)
+    calls = []
+
+    def target(case):
+        return case["target"]
+
+    def record(value, evaluation_object):
+        calls.append((value, evaluation_object))
+
+    if mode == "root":
+        problem.add_callback(record)
+    else:
+        problem.add_evaluator(target)
+        problem.add_callback(record, requires=[target], per_case=mode == "per_case")
+
+    problem.add_evaluation_object(case)
+    if mode == "collector":
+        with pytest.warns(UserWarning, match="already registered"):
+            problem.add_evaluation_object(equal_case)
+
+    problem.evaluate_callbacks(problem.create_population([[1.0]]), current_iteration=0)
+
+    [(value, evaluation_object)] = calls
+    if mode == "root":
+        assert value is case
+    elif mode == "per_case":
+        assert value == 2.0
+    else:
+        assert value == [2.0, 2.0]
+        [first, second] = evaluation_object
+        assert first is case
+        assert second is equal_case
+        return
+    assert evaluation_object is case
+
+
 def test_evaluate_callbacks_called_per_individual(eval_obj, tmp_path):
     """evaluate_callbacks must call the callback once per individual per eval object.
 
