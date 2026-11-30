@@ -383,6 +383,33 @@ def test_evaluate_objectives_metric_exception_returns_bad_metrics(caplog):
     assert any("Metric" in r.message or "failed" in r.message for r in caplog.records)
 
 
+@pytest.mark.parametrize("minimize", [True, False])
+def test_failed_objective_ranks_worst_in_both_directions(minimize):
+    """A failure scores worst for the optimizer whether the objective is
+    minimized or maximized (#489)."""
+    op = OptimizationProblem("err", use_diskcache=False)
+    op.add_variable("x", lb=0, ub=1, evaluation_objects=None)
+
+    def objective(x):
+        raise CADETProcessError("solver failed")
+
+    op.add_objective(objective, minimize=minimize)
+    np.testing.assert_equal(
+        op.evaluate_objectives([0.5], ensure_minimization=True), [np.inf]
+    )
+
+
+def test_explicit_bad_metrics_of_maximized_objective_is_kept():
+    op = OptimizationProblem("err", use_diskcache=False)
+    op.add_variable("x", lb=0, ub=1, evaluation_objects=None)
+
+    def objective(x):
+        raise CADETProcessError("solver failed")
+
+    op.add_objective(objective, minimize=False, bad_metrics=0)
+    np.testing.assert_equal(op.evaluate_objectives([0.5]), [0])
+
+
 def test_evaluate_objectives_programming_error_raises():
     """An unexpected exception in an objective surfaces instead of scoring bad."""
     op = OptimizationProblem("err", use_diskcache=False)
