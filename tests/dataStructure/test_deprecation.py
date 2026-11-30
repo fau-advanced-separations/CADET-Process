@@ -121,6 +121,11 @@ class TestDeprecationEnforcement(unittest.TestCase):
         import CADETProcess.processModel.componentSystem  # noqa: F401
         import CADETProcess.settings  # noqa: F401
 
+        try:
+            import CADETProcess.optimization.axAdapter  # noqa: F401
+        except ImportError:
+            pass  # Ax is an optional dependency.
+
         current = Version(CADETProcess.__version__)
         overdue = [
             (qualname, removed_in)

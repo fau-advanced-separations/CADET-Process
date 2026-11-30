@@ -51,6 +51,9 @@ To install Ax as an optional dependency of CADET-Process, use the following comm
 pip install cadet-process[ax]
 ```
 
+The Ax optimizers are deprecated in v0.13 and will be removed in v0.14.
+Use BoFire for Bayesian optimization instead; {doc}`optimizer` lists the replacement for each Ax optimizer.
+
 ### BoFire
 
 BoFire provides Bayesian optimization through {class}`~CADETProcess.optimization.BoFire`, with single-objective and multi-objective strategies.

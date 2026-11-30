@@ -35,6 +35,7 @@ from botorch.utils.sampling import manual_seed
 
 from CADETProcess import CADETProcessError
 from CADETProcess.dataStructure import Float, Typed, UnsignedInteger
+from CADETProcess.dataStructure.deprecation import deprecated
 from CADETProcess.optimization import OptimizerBase
 from CADETProcess.optimization.optimization_problem import OptimizationProblem
 from CADETProcess.optimization.parallelizationBackend import (
@@ -548,6 +549,7 @@ class MultiObjectiveAxInterface(AxInterface):
         )
 
 
+@deprecated(deprecated_in="0.13", removed_in="0.14", use='BoFire(strategy="sobo")')
 class GPEI(SingleObjectiveAxInterface):
     """Gaussian Process with Expected Improvement for single objectives."""
 
@@ -562,6 +564,7 @@ class GPEI(SingleObjectiveAxInterface):
         )
 
 
+@deprecated(deprecated_in="0.13", removed_in="0.14", use='BoFire(strategy="sobo")')
 class BotorchModular(SingleObjectiveAxInterface):
     """
     Modular bayesian optimization algorithm.
@@ -602,6 +605,7 @@ class BotorchModular(SingleObjectiveAxInterface):
         )
 
 
+@deprecated(deprecated_in="0.13", removed_in="0.14", use='BoFire(strategy="mobo")')
 class NEHVI(MultiObjectiveAxInterface):
     """Noisy expected hypervolume improvement multi-objective algorithm."""
 
@@ -621,6 +625,7 @@ class NEHVI(MultiObjectiveAxInterface):
         )
 
 
+@deprecated(deprecated_in="0.13", removed_in="0.14", use='BoFire(strategy="qparego")')
 class qNParEGO(MultiObjectiveAxInterface):
     """
     qNParEGO multi-objective algorithm.

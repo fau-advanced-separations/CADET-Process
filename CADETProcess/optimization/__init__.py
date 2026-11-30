@@ -61,6 +61,9 @@ Pymoo
 Ax
 --
 
+Deprecated since v0.13 and scheduled for removal in v0.14.
+Use BoFire for Bayesian optimization.
+
 .. autosummary::
    :toctree: generated/
 
