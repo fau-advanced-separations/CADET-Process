@@ -1880,7 +1880,8 @@ class OptimizationProblem(Problem):
         n_nonlinear_constraints : int
             Number of metrics returned.
         bad_metrics : float or list of floats, optional
-            Fallback values on failure.
+            Fallback values on failure, before computing the violation.
+            Defaults to ``inf`` for ``le`` and ``-inf`` for ``ge``.
         evaluation_objects : {-1, None, object, list}
             Evaluation objects to use. ``-1`` includes objects added later.
         bounds : float or list of floats
@@ -1952,6 +1953,8 @@ class OptimizationProblem(Problem):
         annotation = self._metric_space.add_constraint(
             metric, bound=bounds_total, comparison_operator=comparison_operator
         )
+        if bad_metrics is None and comparison_operator == "ge":
+            bad_metrics = -np.inf
 
         # Register the constraint itself as a pipeline node.
         self._backend.add_evaluator(
