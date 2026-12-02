@@ -22,6 +22,7 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Output name of the ``set_values`` root node and the axis input name a mapped
 # node consumes: ``evaluation_contexts[case] -> output[case]``.
 _EVALUATION_CONTEXTS = "evaluation_contexts"
+_TRIAL_CONTEXT = "_trial_context"
 # The one mapped axis name.  All mapspec strings are generated through
 # ``_generate_mapspec`` so the string form cannot drift; user-supplied
 # ``mapspec=`` strings are the escape hatch and pass through verbatim.
@@ -48,12 +49,19 @@ class _EvaluationContext:
     - stable: UUID survives pickling, so disk/shared-memory caches work across processes
     """
 
-    __slots__ = ("x_key", "obj", "_uuid")
+    __slots__ = ("x_key", "obj", "_uuid", "assignment")
 
-    def __init__(self, x_key: tuple, obj: Any, obj_uuid: str) -> None:
+    def __init__(
+        self,
+        x_key: tuple,
+        obj: Any,
+        obj_uuid: str,
+        assignment: Mapping[str, Any] | None = None,
+    ) -> None:
         self.x_key = x_key
         self.obj = obj
         self._uuid = obj_uuid
+        self.assignment = assignment
 
     def __hash__(self) -> int:
         return hash((self.x_key, self._uuid))
@@ -199,13 +207,7 @@ def _make_injection_wrapper(func: Callable, requires: list[str]) -> Callable:
 
 
 def _make_root_wrapper(func: Callable, arg_name: str) -> Callable:
-    """Wrap a root node so it receives a ``_EvaluationContext`` and extracts the obj.
-
-    The wrapper's single argument is named *arg_name* so pipefunc wires it to the
-    graph root: ``_EVALUATION_CONTEXTS`` (one context element per case axis
-    iteration).  The user's function is called with the raw evaluation object
-    extracted from the context.
-    """
+    """Pass the object or trial assignment carried by a root context."""
 
     def wrapper(**kwargs: Any) -> Any:
         ctx: _EvaluationContext = kwargs[arg_name]
@@ -237,7 +239,7 @@ def _guard_recoverable_writes(cache: Any) -> None:
     cache.put = put
 
 
-def _make_set_values_node(space: ParameterSpace) -> PipeFunc:
+def _make_set_values_node(space: ParameterSpace, *, include_trial: bool = False) -> PipeFunc:
     """Build the unmapped root node that writes ``x`` and emits the context sequence.
 
     The node takes the assignment mapping ``x`` (the genuine graph root), writes
@@ -267,7 +269,11 @@ def _make_set_values_node(space: ParameterSpace) -> PipeFunc:
         cases: list[Any],
         cache_nonce: str | None,
     ) -> list[_EvaluationContext]:
-        space.set_values(x)
+        if include_trial:
+            assignment = space._set_values(x)
+        else:
+            space.set_values(x)
+            assignment = None
         x_key: tuple = tuple(
             (p.name, x[p.name]) for p in space.independent_parameters
         )
@@ -276,9 +282,9 @@ def _make_set_values_node(space: ParameterSpace) -> PipeFunc:
         if not cases:
             # Objectless mode is one sentinel context, not an empty axis: an
             # empty fan would leave a downstream scalar reducer with nothing.
-            return [_EvaluationContext(x_key, dict(x), _NO_CASE_UUID)]
+            return [_EvaluationContext(x_key, dict(x), _NO_CASE_UUID, assignment)]
         return [
-            _EvaluationContext(x_key, obj, space.case_uuid(obj))
+            _EvaluationContext(x_key, obj, space.case_uuid(obj), assignment)
             for obj in cases
         ]
 
@@ -304,6 +310,12 @@ def _make_set_values_node(space: ParameterSpace) -> PipeFunc:
         cache=False,
         mapspec=f"... -> {_EVALUATION_CONTEXTS}[{_CASE_AXIS}]",
     )
+
+
+def _trial_context(evaluation_contexts: list[_EvaluationContext]) -> _EvaluationContext:
+    """Expose the resolved assignment once, downstream of the parameter write."""
+    context = evaluation_contexts[0]
+    return _EvaluationContext(context.x_key, context.assignment, _NO_CASE_UUID)
 
 
 class _NodeSpec:
@@ -442,13 +454,14 @@ def _make_node(
     cache: bool = True,
     mapspec: str | None = None,
     collects: bool = False,
+    trial_input: bool = False,
 ) -> PipeFunc:
     """Build a `PipeFunc` node with failure propagation and optional arg injection.
 
     A node with ``requires`` receives its named upstream outputs (single elements
     under a mapspec, whole values otherwise).  A root node (``requires is None``)
-    consumes the ``evaluation_contexts`` axis; every root carries a mapspec, since
-    ``per_case=False`` roots are rejected at registration.
+    consumes the ``evaluation_contexts`` axis. A root requesting ``_TRIAL_CONTEXT``
+    consumes the physical assignment once, as a whole value.
 
     ``collects`` marks a mapped fan-in node (whole-value consumer of a mapped
     axis): its wrapper scans its input array and propagates a failure if any
@@ -456,7 +469,9 @@ def _make_node(
     the user reducer as a sentinel among floats.
     """
     safe = _wrap_with_failure_propagation(func, stage=output_name, collects=collects)
-    if requires is not None:
+    if trial_input:
+        node_func = _make_root_wrapper(safe, _TRIAL_CONTEXT)
+    elif requires is not None:
         node_func = _make_injection_wrapper(safe, requires)
     else:
         node_func = _make_root_wrapper(safe, _EVALUATION_CONTEXTS)
@@ -687,6 +702,9 @@ class EvaluationPipeline:
         ``evaluation_contexts`` sequence, so the ``set_values`` node must exist.
         """
         self._effective_mapspecs = self._resolve_mapspecs()
+        include_trial = _TRIAL_CONTEXT not in self._output_names and any(
+            s.requires == [_TRIAL_CONTEXT] for s in self._specs
+        )
         nodes = [
             _make_node(
                 s.func,
@@ -700,10 +718,14 @@ class EvaluationPipeline:
                     self._effective_mapspecs[s.output_name] is None
                     and s.requires is not None
                 ),
+                trial_input=include_trial and s.requires == [_TRIAL_CONTEXT],
             )
             for s in self._specs
         ]
-        return [_make_set_values_node(self._space), *nodes]
+        roots = [_make_set_values_node(self._space, include_trial=include_trial)]
+        if include_trial:
+            roots.append(PipeFunc(_trial_context, _TRIAL_CONTEXT, cache=False))
+        return [*roots, *nodes]
 
     def _get_pipeline(self) -> Pipeline:
         """Return the cached pipeline, building it if necessary.
@@ -834,11 +856,8 @@ class EvaluationPipeline:
         - A mapped target yields one value per case; it follows the loop's
           convention (one case, or none, unwraps to a plain value;
           several give a list).
-        - An unmapped target is a whole-value consumer (fan-in): it received the
-          full per-case array and reduced it to a single value, which is
-          returned as-is.  Roots without an explicit declaration fan per case
-          (the per-case default); ``per_case=False`` roots are rejected at
-          registration.
+        - An unmapped target returns one value as-is. It may reduce a per-case
+          array or consume the trial assignment once.
 
         A failed case propagates its ``EvaluationFailure`` sentinel in the
         mapped array, and a fan-in node fails the aggregate rather than reducing

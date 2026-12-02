@@ -179,6 +179,125 @@ def test_none_metric_does_not_gain_a_case_dimension():
     assert op.metric_space.metrics_dict["score"].dims is None
 
 
+def test_trial_and_case_objectives_share_one_run():
+    op = OptimizationProblem("mixed_inputs", use_diskcache=False)
+    first = EvaluationObject("first")
+    second = EvaluationObject("second")
+    op.add_evaluation_object(first)
+    op.add_variable("scalar_param", lb=0, ub=10)
+    trial_inputs = []
+    case_inputs = []
+
+    def flow_penalty(x):
+        trial_inputs.append(x.tolist())
+        return x[0] ** 2
+
+    def pressure_drop(case):
+        case_inputs.append(case)
+        return case.scalar_param + (1 if case is second else 0)
+
+    op.add_objective(flow_penalty, evaluation_objects=None)
+    op.add_objective(pressure_drop)
+    op.add_evaluation_object(second)
+
+    np.testing.assert_array_equal(op.evaluate_objectives([2]), [4, 2, 3])
+    np.testing.assert_array_equal(op.evaluate_objectives([3]), [9, 3, 4])
+    np.testing.assert_array_equal(op.evaluate_objectives([2]), [4, 2, 3])
+    assert trial_inputs == [[2], [3]]
+    assert [id(case) for case in case_inputs] == [id(first), id(second)] * 2
+    assert [case.scalar_param for case in (first, second)] == [2, 2]
+
+
+@pytest.mark.parametrize("kind", ["objective", "nonlinear_constraint", "meta_score"])
+def test_trial_metric_and_callback_receive_resolved_physical_values(kind):
+    op = OptimizationProblem("physical_trial", use_diskcache=False)
+    op.add_evaluation_object(EvaluationObject("case"))
+    op.add_variable("flow", lb=10, ub=20, normalization="linear", targets=None)
+    op.add_variable("derived", lb=0, ub=100, targets=None)
+    op.add_variable_dependency("derived", "flow", lambda flow: 2 * flow)
+    callback_inputs = []
+
+    def trial_score(x):
+        return x[1]
+
+    def record(x, evaluation_object):
+        callback_inputs.append((x.tolist(), evaluation_object))
+
+    getattr(op, f"add_{kind}")(trial_score, evaluation_objects=None)
+    op.add_callback(record, evaluation_objects=None)
+
+    result = getattr(op, f"evaluate_{kind}s")([0.5], untransform=True)
+    np.testing.assert_array_equal(result, [30])
+    op.evaluate_callbacks(op.create_population([[15, 30]]), current_iteration=0)
+    assert callback_inputs == [([15, 30], None)]
+
+
+@pytest.mark.parametrize("trial_first", [False, True])
+def test_shared_evaluator_preserves_trial_and_case_inputs(trial_first):
+    op = OptimizationProblem("shared_inputs", use_diskcache=False)
+    case = EvaluationObject("case")
+    op.add_evaluation_object(case)
+    op.add_variable("scalar_param", lb=0, ub=10)
+    inputs = []
+    callbacks = []
+
+    def prepare(value):
+        inputs.append(value)
+        if value is case:
+            return value.scalar_param
+        return value[0] ** 2
+
+    def score(value):
+        return value
+
+    def record(value, evaluation_object):
+        callbacks.append((value, evaluation_object))
+
+    op.add_evaluator(prepare)
+    domains = [None, -1] if trial_first else [-1, None]
+    for domain in domains:
+        op.add_objective(
+            score,
+            name=f"score_{domain is None}",
+            evaluation_objects=domain,
+            requires=[prepare],
+        )
+    op.add_callback(record, evaluation_objects=None, requires=[prepare])
+
+    expected = [4, 2] if trial_first else [2, 4]
+    np.testing.assert_array_equal(op.evaluate_objectives([2]), expected)
+    op.evaluate_callbacks(
+        op.create_population([[2]], F=[expected]), current_iteration=0
+    )
+    assert len(inputs) == 2
+    assert any(value is case for value in inputs)
+    assert any(
+        isinstance(value, np.ndarray) and value.tolist() == [2] for value in inputs
+    )
+    assert callbacks == [(4, None)]
+
+
+def test_rejected_trial_evaluator_leaves_existing_objective_usable():
+    op = OptimizationProblem("invalid_trial_input", use_diskcache=False)
+    op.add_evaluation_object(EvaluationObject("case"))
+    op.add_variable("scalar_param", lb=0, ub=10)
+    op.add_objective(lambda case: case.scalar_param, name="case_score")
+
+    def prepare(case):
+        return case.scalar_param
+
+    op.add_evaluator(prepare, per_case=True)
+    with pytest.raises(ValueError, match="Evaluator 'prepare' requires cases"):
+        op.add_objective(
+            lambda value: value,
+            name="trial_score",
+            requires=[prepare],
+            evaluation_objects=None,
+        )
+
+    np.testing.assert_array_equal(op.evaluate_objectives([2]), [2])
+
+
 def test_new_case_cannot_turn_explicit_collector_domain_into_subset():
     op = OptimizationProblem("subset_collector", use_diskcache=False)
     first = EvaluationObject("a")

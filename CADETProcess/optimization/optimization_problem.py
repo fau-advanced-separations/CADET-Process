@@ -24,7 +24,10 @@ from CADETProcess import CADETProcessError, log
 from CADETProcess.dataStructure.deprecation import deprecated, deprecated_alias
 from CADETProcess.dataStructure.nested_dict import attribute_path_exists, check_nested
 from CADETProcess.evaluation_pipeline import EvaluationFailure, EvaluationPipeline
-from CADETProcess.evaluation_pipeline.pipeline import _EVALUATION_CONTEXTS
+from CADETProcess.evaluation_pipeline.pipeline import (
+    _EVALUATION_CONTEXTS,
+    _TRIAL_CONTEXT,
+)
 from CADETProcess.metric_space import Metric, MetricSpace
 from CADETProcess.optimization.population import Population
 from CADETProcess.parameter_space import ParameterSpace
@@ -206,18 +209,29 @@ class _MetricRecord:
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 
-def _adapt_root_input(parameter_space: ParameterSpace, value: Any) -> Any:
+_TRIAL_EVALUATOR_PREFIX = "_trial_evaluator_"
+
+
+def _adapt_root_input(
+    parameter_space: ParameterSpace,
+    value: Any,
+    trial_only: bool = False,
+) -> Any:
     """Adapt a pipeline root input for user callables.
 
-    With registered cases, root callables receive the case as supplied,
-    including dictionaries. With no cases, convert the named assignment
-    to a numeric vector of independent parameters in registration order.
-    This conversion belongs to ``OptimizationProblem``.
+    An explicit trial root receives the full physical assignment in
+    registration order, including dependent parameters. With registered
+    cases, other root callables receive the case as supplied, including
+    dictionaries. With no cases, convert the named assignment to a numeric
+    vector of independent parameters in registration order. This conversion
+    belongs to ``OptimizationProblem``.
 
     Module-level on purpose: node closures are pickled per node by pipefunc
     (fresh cloudpickle pass, no shared memo), so they must not capture the
     ``OptimizationProblem``, which references the pipeline and would recurse.
     """
+    if trial_only:
+        return np.array(list(value.values()), dtype=float)
     if not parameter_space.cases:
         return np.array(
             [value[p.name] for p in parameter_space.independent_parameters],
@@ -1629,6 +1643,11 @@ class OptimizationProblem(Problem):
         """
         self._check_per_case_exclusive(per_case, mapspec)
         eval_objs = self._resolve_evaluation_objects(evaluation_objects)
+        trial_only = evaluation_objects is None
+        if trial_only and (per_case is True or mapspec is not None):
+            raise ValueError(
+                "per_case=True and mapspec require cases; evaluation_objects=None uses x."
+            )
 
         # Resolve evaluator chain and lazily register in pipeline.
         if requires is None:
@@ -1642,9 +1661,21 @@ class OptimizationProblem(Problem):
             if req not in self._evaluator_names:
                 raise CADETProcessError(f"Unknown Evaluator: {req!r}")
             evaluator_chain.append(self._evaluator_names[req])
-        self._register_evaluator_chain(req_list)
-
-        requires_node = [evaluator_chain[-1]] if evaluator_chain else None
+        if trial_only:
+            for evaluator_name in evaluator_chain:
+                evaluator_per_case, evaluator_mapspec = self._evaluator_node_options[
+                    evaluator_name
+                ]
+                if evaluator_per_case is True or evaluator_mapspec is not None:
+                    raise ValueError(
+                        f"Evaluator {evaluator_name!r} requires cases and cannot run "
+                        "with evaluation_objects=None."
+                    )
+        node_names = self._register_evaluator_chain(evaluator_chain, trial_only)
+        if node_names:
+            requires_node = [node_names[-1]]
+        else:
+            requires_node = [_TRIAL_CONTEXT] if trial_only else None
         resolved_per_case = self._backend.is_per_case(
             requires_node, per_case, mapspec, output_name=name
         )
@@ -1722,9 +1753,10 @@ class OptimizationProblem(Problem):
             when minimizing, ``-inf`` when maximizing.
         evaluation_objects : {-1, None, object, list}
             Which evaluation objects to use.  ``-1`` (default) uses all
-            current and future objects; ``None`` passes *x* directly. Declaration
-            order carries no meaning: the domain is normalized to
-            registration order.
+            current and future objects. ``None`` runs once per trial with
+            the physical parameter vector, including dependent values, as
+            the first input to the evaluator chain or objective. Declaration
+            order is normalized to registration order.
         labels : list[str], optional
             Metric labels; length must equal *n_objectives*.
         requires : callable or list of callables, optional
@@ -1734,7 +1766,7 @@ class OptimizationProblem(Problem):
             default semantic) or once over all of them (``False``), reducing
             the per-case list to *n_objectives* values, e.g. a weighted
             sum or worst case replacing a multi-objective formulation.
-            Declaring ``False`` requires *requires*.  Left unset, it is
+            A case-bound collector requires *requires*.  Left unset, it is
             inferred: downstream of a ``per_case=False`` evaluator the
             objective runs once, since there is no case axis left.
             Mutually exclusive with `mapspec`.
@@ -1792,7 +1824,8 @@ class OptimizationProblem(Problem):
         self._backend.add_evaluator(
             self._make_metric_node(
                 objective, n_objectives, args, kwargs,
-                is_root=requires_node is None,
+                is_root=not evaluator_chain,
+                trial_only=evaluation_objects is None,
             ),
             output_name=name,
             requires=requires_node,
@@ -1882,6 +1915,8 @@ class OptimizationProblem(Problem):
             Defaults to ``inf`` for ``le`` and ``-inf`` for ``ge``.
         evaluation_objects : {-1, None, object, list}
             Evaluation objects to use. ``-1`` includes objects added later.
+            ``None`` runs once per trial with the physical parameter vector,
+            including dependent values, as the first input.
         bounds : float or list of floats
             Per-metric upper limits (for ``le``) or lower limits (for ``ge``).
         comparison_operator : {'le', 'ge'}
@@ -1894,8 +1929,8 @@ class OptimizationProblem(Problem):
             Whether the constraint runs once per evaluation object (the
             default) or once over all of them (``False``), reducing the
             per-case list to *n_nonlinear_constraints* values, e.g. a
-            worst-case constraint across objects.  Declaring ``False`` requires
-            *requires*.  Left unset, it is inferred as for `add_objective`.
+            worst-case constraint across objects.  A case-bound collector
+            requires *requires*.  Left unset, it is inferred as for `add_objective`.
             Mutually exclusive with `mapspec`.
         mapspec : str, optional
             Escape hatch: a raw pipefunc axis-mapping string, passed to the
@@ -1958,7 +1993,8 @@ class OptimizationProblem(Problem):
         self._backend.add_evaluator(
             self._make_metric_node(
                 nonlincon, n_nonlinear_constraints, args, kwargs,
-                is_root=requires_node is None,
+                is_root=not evaluator_chain,
+                trial_only=evaluation_objects is None,
             ),
             output_name=name,
             requires=requires_node,
@@ -2023,6 +2059,9 @@ class OptimizationProblem(Problem):
             Name; defaults to ``callback.__name__``.
         evaluation_objects : {-1, None, object, list}
             Evaluation objects to use. ``-1`` includes objects added later.
+            ``None`` runs once per trial with the physical parameter vector,
+            including dependent values, as the first input. The callback
+            receives ``evaluation_object=None`` if it requests that argument.
         requires : callable or list of callables, optional
             Upstream evaluators.
         frequency : int
@@ -2034,8 +2073,8 @@ class OptimizationProblem(Problem):
         per_case : bool, optional
             Whether the callback runs once per evaluation object (the default)
             or once over all of them (``False``), receiving the per-case
-            results as a list, e.g. to plot all objects together.  Declaring
-            ``False`` requires *requires*.  Left unset, it is inferred as for
+            results as a list, e.g. to plot all objects together.  A case-bound
+            collector requires *requires*.  Left unset, it is inferred as for
             `add_objective`.  Mutually exclusive with `mapspec`.
         mapspec : str, optional
             Escape hatch: a raw pipefunc axis-mapping string, passed to the
@@ -2081,13 +2120,15 @@ class OptimizationProblem(Problem):
         # A non-root callback also requires the case contexts, which follow
         # its mode: one case per call, or all of them for a fan-in.  A root
         # already receives its case; a raw mapspec is taken verbatim.
-        with_cases = requires_node is not None and mapspec is None
+        trial_only = evaluation_objects is None
+        with_cases = bool(evaluator_chain) and not trial_only and mapspec is None
         self._backend.add_evaluator(
             self._make_callback_node(
                 record,
-                is_root=requires_node is None,
+                is_root=not evaluator_chain,
                 with_cases=with_cases,
                 per_case=resolved_per_case,
+                trial_only=trial_only,
             ),
             output_name=name,
             requires=(
@@ -2182,7 +2223,8 @@ class OptimizationProblem(Problem):
         self._backend.add_evaluator(
             self._make_metric_node(
                 func, n_meta_scores, args, kwargs,
-                is_root=requires_node is None,
+                is_root=not evaluator_chain,
+                trial_only=evaluation_objects is None,
             ),
             output_name=name,
             requires=requires_node,
@@ -2231,6 +2273,7 @@ class OptimizationProblem(Problem):
         args: tuple,
         kwargs: dict,
         is_root: bool,
+        trial_only: bool,
     ) -> Callable:
         """Build the pipeline node wrapping a metric callable.
 
@@ -2248,7 +2291,7 @@ class OptimizationProblem(Problem):
 
         def metric_node(value: Any) -> np.ndarray:
             if is_root:
-                value = _adapt_root_input(space, value)
+                value = _adapt_root_input(space, value, trial_only)
             result = np.atleast_1d(
                 np.asarray(func(value, *args, **kwargs), dtype=float)
             )
@@ -2266,6 +2309,7 @@ class OptimizationProblem(Problem):
         is_root: bool,
         with_cases: bool,
         per_case: bool,
+        trial_only: bool,
     ) -> Callable:
         """Build the pipeline node wrapping a callback callable.
 
@@ -2288,8 +2332,10 @@ class OptimizationProblem(Problem):
 
         def callback_node(value: Any, contexts: Any = None) -> Any:
             if is_root:
-                evaluation_object = value if space.cases else None
-                value = _adapt_root_input(space, value)
+                evaluation_object = (
+                    value if space.cases and not trial_only else None
+                )
+                value = _adapt_root_input(space, value, trial_only)
             elif not with_cases or not space.cases:
                 evaluation_object = None
             elif per_case:
@@ -2322,47 +2368,43 @@ class OptimizationProblem(Problem):
             raise CADETProcessError(
                 f"Name {name!r} is not a valid Python identifier; pass name=."
             )
+        if name == _TRIAL_CONTEXT or name.startswith(_TRIAL_EVALUATOR_PREFIX):
+            raise CADETProcessError(f"Name {name!r} is reserved for trial evaluation.")
         if name in self._backend.output_names:
             raise CADETProcessError(
                 f"Name {name!r} is already registered as a pipeline node; "
                 f"metrics and evaluators share one namespace."
             )
 
-    def _register_evaluator_chain(self, req_list: list[Callable]) -> None:
-        """Lazily register evaluators in the pipeline with dependency edges.
-
-        Called by ``_resolve_leaf_wiring`` for every leaf kind.  Evaluators
-        that are already registered in the pipeline are skipped.  The linear
-        ordering of *req_list* implies the
-        dependency chain: ``req_list[i]`` takes the output of
-        ``req_list[i-1]`` as its single argument.
-        """
-        for i, ev_callable in enumerate(req_list):
-            ev_name = self._evaluator_names[ev_callable]
-            if ev_name not in self._backend._output_names:
-                prev = (
-                    [self._evaluator_names[req_list[i - 1]]] if i > 0 else None
-                )
+    def _register_evaluator_chain(
+        self,
+        evaluator_chain: list[str],
+        trial_only: bool,
+    ) -> list[str]:
+        """Register and return graph names for the chain's input scope."""
+        node_names = (
+            [f"{_TRIAL_EVALUATOR_PREFIX}{name}" for name in evaluator_chain]
+            if trial_only else evaluator_chain
+        )
+        previous = [_TRIAL_CONTEXT] if trial_only else None
+        for i, (ev_name, node_name) in enumerate(zip(evaluator_chain, node_names)):
+            if node_name not in self._backend.output_names:
                 func = self._evaluator_func_by_name[ev_name]
-                if prev is None:
-                    # Root evaluator: adapt the named assignment to x on
-                    # free-variable problems.  Captures the space, not self.
+                if i == 0:
+                    # Capture the space without capturing the graph.
                     def func(
                         value: Any,
                         _fn: Callable = func,
                         _space: ParameterSpace = self._parameter_space,
                     ) -> Any:
-                        return _fn(_adapt_root_input(_space, value))
-                per_case, mapspec = self._evaluator_node_options.get(
-                    ev_name, (None, None)
-                )
+                        return _fn(_adapt_root_input(_space, value, trial_only))
+                per_case, mapspec = self._evaluator_node_options.get(ev_name, (None, None))
                 self._backend.add_evaluator(
-                    func,
-                    output_name=ev_name,
-                    requires=prev,
-                    per_case=per_case,
-                    mapspec=mapspec,
+                    func, output_name=node_name, requires=previous,
+                    per_case=per_case, mapspec=mapspec,
                 )
+            previous = [node_name]
+        return node_names
 
     def _postprocess_row(
         self,

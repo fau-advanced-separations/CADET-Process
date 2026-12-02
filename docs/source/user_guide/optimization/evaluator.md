@@ -111,6 +111,14 @@ optimization_problem.add_variable('flow_sheet.column.length', targets=[process_a
 
 The order in which evaluation objects are listed in a declaration carries no meaning: results and labels always follow the order in which the objects were added to the problem, so `evaluation_objects=[process_b, process_a]` and `evaluation_objects=[process_a, process_b]` declare the same thing.
 
+Use `evaluation_objects=None` when an objective, nonlinear constraint, meta score, or callback depends directly on the trial parameters.
+It runs once per trial, even in a problem with registered cases.
+The callable receives the physical parameter vector in registration order, including dependent values.
+With `requires=`, the first evaluator receives that vector and the callable receives the evaluator chain's result.
+A callback that requests `evaluation_object` receives `None` in this mode.
+For example, one regularization penalty on parameters can run alongside fit errors evaluated separately for each experiment.
+Use case mapping options such as `per_case=True` and `mapspec=` for callables that use evaluation objects.
+
 (evaluators_guide)=
 ## Evaluators
 
@@ -269,7 +277,7 @@ optimization_problem.n_objectives
 optimization_problem.evaluate_objectives(1.0)
 ```
 
-A collector needs an upstream evaluator to collect from, so `requires` is mandatory with `per_case=False`.
+A case-bound collector needs an upstream evaluator to collect from, so `requires` is mandatory when using `per_case=False` with evaluation objects.
 The upstream evaluator must not return a `list`, `ndarray` or `dict`: the pipeline cannot cache such per-case outputs (pipefunc issue [#987](https://github.com/pipefunc/pipefunc/issues/987)), so the collector fails on every evaluation.
 Return a `tuple` instead.
 

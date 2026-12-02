@@ -947,6 +947,16 @@ class ParameterSpace:
             *validate_bounds* is True and a bound is violated, or if a
             parameter's ``validate`` rejects its resolved value.
         """
+        self._set_values(assignment, validate_bounds=validate_bounds, tol=tol)
+
+    def _set_values(
+        self,
+        assignment: Mapping[str, Any],
+        *,
+        validate_bounds: bool = False,
+        tol: float | npt.ArrayLike = 0.0,
+    ) -> dict[str, Any]:
+        """Write parameters and return the resolved physical assignment."""
         if not isinstance(assignment, Mapping):
             raise TypeError(
                 "set_values takes a named assignment (Mapping of parameter name "
@@ -971,6 +981,8 @@ class ParameterSpace:
             value = p.validate(value)
             if p.name in self._mappers:
                 self._mappers[p.name].set_value(value)
+
+        return all_values
 
     def get_value(self, name: str) -> Any:
         """Read the current value of parameter *name* from its target.
