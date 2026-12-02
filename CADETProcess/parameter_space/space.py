@@ -921,7 +921,8 @@ class ParameterSpace:
 
         Validates *all* parameters (including dependent) via their ``validate``
         method, so out-of-bounds dependent values raise here even though they are
-        not caught by ``check_bounds``.
+        not caught by ``check_bounds``.  All values are validated before the
+        first write, so a rejected value leaves every target unchanged.
 
         Parameters
         ----------
@@ -975,13 +976,18 @@ class ParameterSpace:
                 if not (p.lb - tol_arr[i] <= value <= p.ub + tol_arr[i]):
                     raise ValueError("Values violate bound constraints.")
 
+        # Validate every value before the first write, so a rejected value
+        # leaves the targets untouched.
+        validated = {}
         for p in self._parameters:
             value = all_values[p.name]
             if isinstance(p, RangedParameter) and p.significant_digits is not None:
                 value = float(round_to_significant_digits(value, p.significant_digits))
-            value = p.validate(value)
-            if p.name in self._mappers:
-                self._mappers[p.name].set_value(value)
+            validated[p.name] = p.validate(value)
+
+        for name, value in validated.items():
+            if name in self._mappers:
+                self._mappers[name].set_value(value)
 
         return all_values
 

@@ -370,6 +370,18 @@ def test_set_values_supplied_dependent_value_raises(space_with_column):
         space_with_column.set_values({"a": 4.0, "b": 2.0})
 
 
+def test_set_values_invalid_dependent_value_writes_nothing(space_with_column, column):
+    length = RangedParameter("length", float, lb=0.0, ub=10.0)
+    diameter = RangedParameter("diameter", float, lb=0.0, ub=1.0)
+    space_with_column.add_parameter(length, path="length")
+    space_with_column.add_parameter(diameter, path="diameter")
+    space_with_column.add_dependency(diameter, [length], transform=lambda x: x)
+    with pytest.raises(ValueError):
+        space_with_column.set_values({"length": 5.0})
+    assert column.length == 0.1
+    assert column.diameter == 0.01
+
+
 def test_set_values_writes_categorical_through_mapper(space_with_column, column):
     space_with_column.add_parameter(
         ChoiceParameter("mode", ["gradient", "isocratic"]), path="mode"
