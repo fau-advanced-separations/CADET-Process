@@ -1612,7 +1612,7 @@ def test_add_integer_variable():
 def test_add_choice_variable():
     op = OptimizationProblem("choice", use_diskcache=False)
     param = op.add_choice_variable("mode", ["fast", "slow"], evaluation_objects=None)
-    assert param.valid_values == ["fast", "slow"]
+    assert param.valid_values == ("fast", "slow")
     assert param.name == "mode"
 
 
@@ -1648,7 +1648,7 @@ def test_add_choice_variable_with_eval_object(eval_obj):
     param = op.add_choice_variable(
         "scalar_param", [1.0, 2.0, 3.0],
     )
-    assert param.valid_values == [1.0, 2.0, 3.0]
+    assert param.valid_values == (1.0, 2.0, 3.0)
 
 
 def test_optimizer_rejects_integer_variables():
