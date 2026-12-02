@@ -1,3 +1,6 @@
+import math
+
+import numpy as np
 import pytest
 from CADETProcess.parameter_space import (
     ChoiceParameter,
@@ -11,11 +14,15 @@ from CADETProcess.parameter_space import (
 # ── ParameterBase ─────────────────────────────────────────────────────────────
 
 
-def test_parameter_base_accepts_any_value():
-    p = ParameterBase(name="x")
-    p.validate(42)
-    p.validate("anything")
-    p.validate(None)
+def test_parameter_base_is_abstract():
+    with pytest.raises(TypeError, match="abstract"):
+        ParameterBase(name="x")
+
+
+@pytest.mark.parametrize("name", ["", None, 3])
+def test_parameter_name_must_be_nonempty_string(name):
+    with pytest.raises(ValueError, match="name"):
+        RangedParameter(name=name, lb=0, ub=1)
 
 
 # ── RangedParameter ───────────────────────────────────────────────────────────
@@ -88,6 +95,61 @@ def test_unknown_normalization_raises():
         RangedParameter(name="p", lb=0.0, ub=1.0, normalization="unknown")
 
 
+@pytest.mark.parametrize("digits", [0, -1, 2.5, True])
+def test_significant_digits_must_be_positive_int(digits):
+    with pytest.raises(ValueError, match="significant_digits"):
+        RangedParameter(name="p", lb=0.0, ub=1.0, significant_digits=digits)
+
+
+def test_validate_returns_native_scalar(int_param):
+    value = int_param.validate(np.int64(3))
+    assert value == 3
+    assert type(value) is int
+
+
+# ── RangedParameter: changing bounds ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize("norm", ["linear", "log"])
+def test_bound_update_rebuilds_normalizer(norm):
+    p = RangedParameter(name="p", lb=1.0, ub=10.0, normalization=norm)
+    p.ub = 100.0
+    assert p.normalize(1.0) == pytest.approx(0.0)
+    assert p.normalize(100.0) == pytest.approx(1.0)
+    assert p.validate(50.0) == 50.0
+
+
+def test_failed_bound_update_keeps_parameter_unchanged():
+    p = RangedParameter(name="p", lb=0.0, ub=10.0, normalization="linear")
+    with pytest.raises(ValueError, match="finite bounds"):
+        p.ub = math.inf
+    assert p.ub == 10.0
+    assert p.normalize(10.0) == pytest.approx(1.0)
+
+
+def test_bound_update_rejects_inverted_bounds():
+    p = RangedParameter(name="p", lb=0.0, ub=10.0)
+    with pytest.raises(ValueError, match="lower bound"):
+        p.lb = 20.0
+    assert p.lb == 0.0
+
+
+@pytest.mark.parametrize(
+    "attribute, value",
+    [
+        ("name", "other"),
+        ("normalization", "log"),
+        ("normalizer", None),
+        ("parameter_type", int),
+        ("significant_digits", 3),
+    ],
+)
+def test_ranged_configuration_is_read_only(attribute, value):
+    p = RangedParameter(name="p", lb=1.0, ub=10.0, normalization="linear")
+    with pytest.raises(AttributeError):
+        setattr(p, attribute, value)
+
+
 # ── ChoiceParameter ───────────────────────────────────────────────────────────
 
 
@@ -105,6 +167,21 @@ def test_choice_accepts_valid(value, mode_param):
 def test_choice_rejects_invalid(value, mode_param):
     with pytest.raises(ValueError, match="not a valid choice"):
         mode_param.validate(value)
+
+
+def test_choice_returns_stored_value():
+    p = ChoiceParameter(name="n", valid_values=[1, 2])
+    value = p.validate(np.int64(2))
+    assert type(value) is int
+
+
+def test_choice_domain_is_independent_of_caller_list():
+    choices = ["fast", "slow"]
+    p = ChoiceParameter(name="mode", valid_values=choices)
+    choices.clear()
+    assert p.valid_values == ("fast", "slow")
+    with pytest.raises(AttributeError):
+        p.valid_values = ("fast",)
 
 
 # ── LinearConstraint ──────────────────────────────────────────────────────────

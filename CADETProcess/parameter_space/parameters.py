@@ -3,13 +3,16 @@
 ``ParameterBase`` and its subclasses describe a single optimizable quantity:
 its identity, domain, validation rules, and optional normalization.  They
 carry no reference to evaluation objects and perform no writes.  The space
-wires mappers and calls them; parameters only validate.
+wires mappers and calls them.  A parameter is read-only once built, except
+for the bounds of a ``RangedParameter``, whose setters keep the normalizer
+consistent.
 """
 
 from __future__ import annotations
 
 import math
 import numbers
+from abc import ABC, abstractmethod
 from typing import Any, Literal, Optional
 
 import numpy as np
@@ -29,10 +32,10 @@ __all__ = [
 ]
 
 
-class ParameterBase:
+class ParameterBase(ABC):
     """Base class for an optimizable parameter.
 
-    Subclasses override ``validate`` to enforce type and range constraints.
+    Subclasses implement ``validate`` to enforce type and range constraints.
 
     Parameters
     ----------
@@ -41,16 +44,21 @@ class ParameterBase:
     """
 
     def __init__(self, name: str) -> None:
-        self.name = name
+        if not isinstance(name, str) or not name:
+            raise ValueError("Parameter name must be a non-empty string.")
+        self._name = name
 
+    @property
+    def name(self) -> str:
+        """Name identifying this parameter within a ``ParameterSpace``."""
+        return self._name
+
+    @abstractmethod
     def validate(self, value: Any) -> Any:
-        """Validate *value* against the parameter's constraints.
+        """Validate *value* and return its canonical representation.
 
-        Returns *value* unchanged (or canonicalized by subclasses).
         Raises ``TypeError`` or ``ValueError`` when *value* is invalid.
-        The default implementation accepts any value.
         """
-        return value
 
     def __repr__(self) -> str:
         """Return a readable representation."""
@@ -96,39 +104,95 @@ class RangedParameter(ParameterBase):
                 f"Parameter {name!r}: parameter_type must be int or float, "
                 f"got {parameter_type!r}."
             )
+        if significant_digits is not None and (
+            isinstance(significant_digits, bool)
+            or not isinstance(significant_digits, numbers.Integral)
+            or significant_digits < 1
+        ):
+            raise ValueError(
+                f"Parameter {name!r}: significant_digits must be a positive "
+                f"integer or None, got {significant_digits!r}."
+            )
+        self._parameter_type = parameter_type
+        self._normalization = normalization
+        self._significant_digits = significant_digits
+        self._set_bounds(lb, ub)
+
+    @property
+    def parameter_type(self) -> type[int] | type[float]:
+        """Scalar domain, ``int`` or ``float``."""
+        return self._parameter_type
+
+    @property
+    def normalization(self) -> Literal["auto", "linear", "log"] | None:
+        """Normalization scheme; ``None`` means identity."""
+        return self._normalization
+
+    @property
+    def significant_digits(self) -> Optional[int]:
+        """Significant digits values are rounded to before writing."""
+        return self._significant_digits
+
+    @property
+    def normalizer(self) -> NormalizerBase:
+        """Normalizer built from the current bounds."""
+        return self._normalizer
+
+    @property
+    def lb(self) -> float:
+        """Lower bound (inclusive)."""
+        return self._lb
+
+    @lb.setter
+    def lb(self, value: float) -> None:
+        self._set_bounds(value, self._ub)
+
+    @property
+    def ub(self) -> float:
+        """Upper bound (inclusive)."""
+        return self._ub
+
+    @ub.setter
+    def ub(self, value: float) -> None:
+        self._set_bounds(self._lb, value)
+
+    def _set_bounds(self, lb: float, ub: float) -> None:
+        """Validate *lb* and *ub*, then store them with a matching normalizer.
+
+        The normalizer is built before anything is stored, so a rejected
+        update leaves the parameter unchanged.
+        """
         if lb >= ub:
             raise ValueError(
-                f"Parameter {name!r}: lower bound must be < upper bound, "
+                f"Parameter {self.name!r}: lower bound must be < upper bound, "
                 f"got lb={lb}, ub={ub}."
             )
-        self.parameter_type = parameter_type
-        self.lb = lb
-        self.ub = ub
-        self.normalization = normalization
-        self.significant_digits = significant_digits
-        self.normalizer: NormalizerBase = self._build_normalizer()
+        normalizer = self._build_normalizer(lb, ub)
+        self._lb = lb
+        self._ub = ub
+        self._normalizer = normalizer
 
-    def _build_normalizer(self) -> NormalizerBase:
-        if self.normalization is None:
-            return NullNormalizer(lb_input=self.lb, ub_input=self.ub)
-        if np.isinf(self.lb) or np.isinf(self.ub):
+    def _build_normalizer(self, lb: float, ub: float) -> NormalizerBase:
+        if self._normalization is None:
+            return NullNormalizer(lb_input=lb, ub_input=ub)
+        if np.isinf(lb) or np.isinf(ub):
             raise ValueError(
                 f"Parameter {self.name!r}: normalization requires finite bounds."
             )
-        if self.normalization == "linear":
-            return LinearNormalizer(lb_input=self.lb, ub_input=self.ub)
-        if self.normalization == "log":
-            return LogNormalizer(lb_input=self.lb, ub_input=self.ub)
-        if self.normalization == "auto":
-            return AutoNormalizer(lb_input=self.lb, ub_input=self.ub)
+        if self._normalization == "linear":
+            return LinearNormalizer(lb_input=lb, ub_input=ub)
+        if self._normalization == "log":
+            return LogNormalizer(lb_input=lb, ub_input=ub)
+        if self._normalization == "auto":
+            return AutoNormalizer(lb_input=lb, ub_input=ub)
         raise ValueError(
-            f"Parameter {self.name!r}: unknown normalization {self.normalization!r}."
+            f"Parameter {self.name!r}: unknown normalization {self._normalization!r}."
         )
 
     def validate(self, value: Any) -> Any:
         """Validate type and bounds.
 
-        Returns *value* unchanged.
+        Returns *value* as a native ``parameter_type`` scalar.
 
         Raises
         ------
@@ -192,19 +256,28 @@ class ChoiceParameter(ParameterBase):
             raise ValueError(
                 f"Parameter {name!r}: valid_values must not be empty."
             )
-        self.valid_values = list(valid_values)
+        self._valid_values = tuple(valid_values)
+
+    @property
+    def valid_values(self) -> tuple[Any, ...]:
+        """Allowed choices."""
+        return self._valid_values
 
     def validate(self, value: Any) -> Any:
-        """Raise ``ValueError`` when *value* is not in ``valid_values``.
+        """Return the stored choice equal to *value*.
 
-        Returns *value* unchanged.
+        Raises
+        ------
+        ValueError
+            If *value* equals none of ``valid_values``.
         """
-        if value not in self.valid_values:
-            raise ValueError(
-                f"Parameter {self.name!r}: {value!r} is not a valid choice; "
-                f"must be one of {self.valid_values!r}."
-            )
-        return value
+        for choice in self._valid_values:
+            if value == choice:
+                return choice
+        raise ValueError(
+            f"Parameter {self.name!r}: {value!r} is not a valid choice; "
+            f"must be one of {list(self._valid_values)!r}."
+        )
 
     def __repr__(self) -> str:
         """Return a readable representation."""
