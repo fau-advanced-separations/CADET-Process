@@ -209,6 +209,18 @@ def test_dependency_cycle_raises(space_with_column):
         space_with_column.add_dependency(a, [b], transform=lambda x: x)
 
 
+def test_rejected_cyclic_dependency_leaves_space_unchanged(space_with_column):
+    a = RangedParameter("a", float, lb=0.0, ub=10.0)
+    b = RangedParameter("b", float, lb=0.0, ub=10.0)
+    space_with_column.add_parameter(a)
+    space_with_column.add_parameter(b)
+    space_with_column.add_dependency(b, [a], transform=lambda x: x)
+    with pytest.raises(ValueError, match="[Cc]ycle"):
+        space_with_column.add_dependency(a, [b], transform=lambda x: x)
+    assert space_with_column.independent_parameters == [a]
+    assert space_with_column.resolve({"a": 2.0}) == {"a": 2.0, "b": 2.0}
+
+
 def test_duplicate_dependency_raises(space_with_column):
     a = RangedParameter("a", float, lb=0.0, ub=10.0)
     b = RangedParameter("b", float, lb=0.0, ub=10.0)
