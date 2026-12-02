@@ -110,6 +110,37 @@ def test_redeclare_can_explicitly_resize_during_setup():
     np.testing.assert_allclose(m.validate([0.2, 0.8]), [0.2, 0.8])
 
 
+# ── Read-only declaration ─────────────────────────────────────────────────────
+
+
+def test_editing_returned_coords_leaves_declaration_unchanged():
+    m = Metric("purity", coords={"case": ["A", "B"], "component": ["X", "Y", "Z"]})
+    coords = m.coords
+    coords["case"].append("C")
+    coords["case"] = coords.pop("case")
+    assert m.coords == {"case": ["A", "B"], "component": ["X", "Y", "Z"]}
+    assert m.dims == ("case", "component")
+    assert m.shape == (2, 3)
+    assert m.labels == [f"purity_{i}" for i in range(6)]
+
+
+def test_coords_copy_keeps_coordinate_identity():
+    first, second = object(), object()
+    m = Metric("purity", coords={"case": [first, second]})
+    assert m.coords["case"][0] is first
+    assert m.coords["case"][1] is second
+
+
+@pytest.mark.parametrize(
+    "attribute, value",
+    [("name", "other"), ("n_metrics", 3), ("coords", {"case": ["A"]}), ("dims", ("case",))],
+)
+def test_declaration_attributes_are_read_only(attribute, value):
+    m = Metric("yield", coords={"case": ["A", "B"]})
+    with pytest.raises(AttributeError):
+        setattr(m, attribute, value)
+
+
 # ── Shape validation ──────────────────────────────────────────────────────────
 
 
