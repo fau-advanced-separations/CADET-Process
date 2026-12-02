@@ -459,13 +459,17 @@ class OptimizationProblem(Problem):
                 record.name, record.n_metrics, record.base_labels,
                 record.evaluation_objects,
             )
-            if record in self._nonlinear_constraints:
+            is_constraint = record in self._nonlinear_constraints
+            if is_constraint:
                 bounds = np.tile(
                     record.annotation.bounds[:record.n_metrics],
                     max(len(record.evaluation_objects), 1),
                 )
-                record.annotation.bounds = bounds
             record.metric.redeclare(rebuilt, allow_resize=record.all_cases)
+            if is_constraint:
+                # Bounds are checked against the metric, so assign them after
+                # the metric has its new size.
+                record.annotation.bounds = bounds
 
     @property
     def evaluation_objects(self) -> list[Any]:

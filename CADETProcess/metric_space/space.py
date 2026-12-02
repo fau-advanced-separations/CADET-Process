@@ -88,14 +88,24 @@ class Constraint:
             )
         self.metric = metric
         self.comparison_operator = comparison_operator
+        self.bounds = bound
+
+    @property
+    def bounds(self) -> np.ndarray:
+        """Bounds, one per scalar entry of the metric."""
+        return self._bounds
+
+    @bounds.setter
+    def bounds(self, bound: float | npt.ArrayLike) -> None:
+        n_metrics = self.metric.n_metrics
         try:
-            self.bounds = np.broadcast_to(
-                np.asarray(bound, dtype=float), (metric.n_metrics,)
+            self._bounds = np.broadcast_to(
+                np.asarray(bound, dtype=float), (n_metrics,)
             ).copy()
         except ValueError:
             raise ValueError(
-                f"Constraint on {metric.name!r}: expected scalar bound or "
-                f"{metric.n_metrics} bounds, got {np.shape(bound)}."
+                f"Constraint on {self.metric.name!r}: expected scalar bound or "
+                f"{n_metrics} bounds, got {np.shape(bound)}."
             ) from None
 
     @property

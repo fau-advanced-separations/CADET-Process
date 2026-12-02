@@ -92,6 +92,15 @@ def test_constraint_bound_length_mismatch_raises():
         Constraint(Metric("purity", n_metrics=2), bound=[0.9, 0.95, 0.99])
 
 
+def test_constraint_bound_assignment_checks_length():
+    con = Constraint(Metric("purity", n_metrics=2), bound=0.9)
+    con.bounds = [0.8, 0.95]
+    np.testing.assert_array_equal(con.bounds, [0.8, 0.95])
+    with pytest.raises(ValueError, match="bounds"):
+        con.bounds = [0.9, 0.95, 0.99]
+    np.testing.assert_array_equal(con.bounds, [0.8, 0.95])
+
+
 def test_invalid_comparison_operator_raises():
     with pytest.raises(ValueError, match="comparison_operator"):
         Constraint(Metric("purity"), comparison_operator="lt")

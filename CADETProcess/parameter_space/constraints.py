@@ -68,9 +68,19 @@ class LinearConstraint:
             parameters = list(parameters)
         if len({p.name for p in parameters}) != len(parameters):
             raise ValueError("Duplicate parameters in constraint.")
-        self.parameters = parameters
-        self.lhs = _normalize_lhs(parameters, lhs, "LinearConstraint")
+        self._parameters = parameters
+        self._lhs = _normalize_lhs(parameters, lhs, "LinearConstraint")
         self.b = float(b)
+
+    @property
+    def parameters(self) -> list[ParameterBase]:
+        """Parameters involved in the constraint; a copy."""
+        return list(self._parameters)
+
+    @property
+    def lhs(self) -> list[float]:
+        """Coefficients, one per parameter; a copy."""
+        return list(self._lhs)
 
     def __repr__(self) -> str:
         """Return a readable representation."""
@@ -109,9 +119,19 @@ class LinearEqualityConstraint:
             parameters = list(parameters)
         if len({p.name for p in parameters}) != len(parameters):
             raise ValueError("Duplicate parameters in constraint.")
-        self.parameters = parameters
-        self.lhs = _normalize_lhs(parameters, lhs, "LinearEqualityConstraint")
+        self._parameters = parameters
+        self._lhs = _normalize_lhs(parameters, lhs, "LinearEqualityConstraint")
         self.b = float(b)
+
+    @property
+    def parameters(self) -> list[ParameterBase]:
+        """Parameters involved in the constraint; a copy."""
+        return list(self._parameters)
+
+    @property
+    def lhs(self) -> list[float]:
+        """Coefficients, one per parameter; a copy."""
+        return list(self._lhs)
 
     def __repr__(self) -> str:
         """Return a readable representation."""

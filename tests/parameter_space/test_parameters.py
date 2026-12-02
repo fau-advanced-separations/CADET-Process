@@ -223,6 +223,20 @@ def test_linear_equality_constraint_mismatched_raises():
         LinearEqualityConstraint(parameters=[p], lhs=[1.0, 2.0], b=0.0)
 
 
+@pytest.mark.parametrize("cls", [LinearConstraint, LinearEqualityConstraint])
+def test_linear_constraint_declaration_is_read_only(cls):
+    a, b = RangedParameter(name="a", lb=0, ub=1), RangedParameter(name="b", lb=0, ub=1)
+    con = cls(parameters=[a, b], lhs=[1.0, 2.0], b=1.0)
+    con.parameters.append(RangedParameter(name="c", lb=0, ub=1))
+    con.lhs.append(3.0)
+    assert [p.name for p in con.parameters] == ["a", "b"]
+    assert con.lhs == [1.0, 2.0]
+    with pytest.raises(AttributeError):
+        con.parameters = [a]
+    with pytest.raises(AttributeError):
+        con.lhs = [1.0]
+
+
 # ── ParameterDependency ───────────────────────────────────────────────────────
 
 
