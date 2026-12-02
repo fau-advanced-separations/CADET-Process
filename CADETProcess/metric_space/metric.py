@@ -59,10 +59,10 @@ class Metric:
         """Set shape and labels from a declaration, validating consistency."""
         name = self.name
         if coords is not None:
-            self.coords: Optional[dict[str, list[Any]]] = {
+            self._coords: Optional[dict[str, list[Any]]] = {
                 d: list(values) for d, values in coords.items()
             }
-            shape = tuple(len(values) for values in self.coords.values())
+            shape = tuple(len(values) for values in self._coords.values())
             derived = math.prod(shape)
             if n_metrics is not None and n_metrics != derived:
                 raise ValueError(
@@ -72,7 +72,7 @@ class Metric:
             self._shape = shape
             self.n_metrics = derived
         else:
-            self.coords = None
+            self._coords = None
             n = 1 if n_metrics is None else int(n_metrics)
             if n < 1:
                 raise ValueError(f"Metric {name!r}: n_metrics must be >= 1.")
@@ -124,8 +124,8 @@ class Metric:
             return list(self._labels)
         if self.n_metrics == 1:
             return [self.name]
-        if self.coords is not None and len(self.coords) == 1:
-            (values,) = self.coords.values()
+        if self._coords is not None and len(self._coords) == 1:
+            (values,) = self._coords.values()
             return [f"{self.name}_{c}" for c in values]
         return [f"{self.name}_{i}" for i in range(self.n_metrics)]
 
@@ -160,9 +160,20 @@ class Metric:
         )
 
     @property
+    def coords(self) -> Optional[dict[str, list[Any]]]:
+        """Coordinate values per dimension; ``None`` without coordinates.
+
+        Returns a copy: editing it does not change the declaration, which
+        ``redeclare`` replaces as a whole.
+        """
+        if self._coords is None:
+            return None
+        return {d: list(values) for d, values in self._coords.items()}
+
+    @property
     def dims(self) -> Optional[tuple[str, ...]]:
         """Names of the dimensions, in axis order; ``None`` without coordinates."""
-        return None if self.coords is None else tuple(self.coords)
+        return None if self._coords is None else tuple(self._coords)
 
     def __repr__(self) -> str:
         """Return a readable representation."""
