@@ -415,21 +415,22 @@ class ParameterSpace:
                 f"Parameter {dependent.name!r} already has a dependency declared."
             )
 
-        self._dependencies.append(
-            ParameterDependency(
-                dependent_parameter=dependent,
-                independent_parameters=list(independent_parameters),
-                transform=transform,
-            )
+        dependency = ParameterDependency(
+            dependent_parameter=dependent,
+            independent_parameters=list(independent_parameters),
+            transform=transform,
         )
-        self._check_no_cycles()
+        dependencies = [*self._dependencies, dependency]
+        self._check_no_cycles(dependencies)
+        self._dependencies = dependencies
         self._transformed_space_cache = None
 
-    def _check_no_cycles(self) -> None:
-        """Raise ValueError if the dependency graph contains a cycle."""
+    @staticmethod
+    def _check_no_cycles(dependencies: list[ParameterDependency]) -> None:
+        """Raise ValueError if *dependencies* contain a cycle."""
         dep_map: dict[str, list[str]] = {
             d.dependent_parameter.name: [p.name for p in d.independent_parameters]
-            for d in self._dependencies
+            for d in dependencies
         }
         visited: set[str] = set()
         in_stack: set[str] = set()
