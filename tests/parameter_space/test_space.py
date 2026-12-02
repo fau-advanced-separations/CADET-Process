@@ -382,6 +382,30 @@ def test_set_values_invalid_dependent_value_writes_nothing(space_with_column, co
     assert column.diameter == 0.01
 
 
+def test_dependency_receives_rounded_value(space_with_column, column):
+    a = RangedParameter("a", float, lb=0.0, ub=10.0, significant_digits=2)
+    b = RangedParameter("b", float, lb=0.0, ub=100.0)
+    space_with_column.add_parameter(a, path="length")
+    space_with_column.add_parameter(b, path="diameter")
+    space_with_column.add_dependency(b, [a], transform=lambda x: 2 * x)
+    space_with_column.set_values({"a": 1.2345})
+    assert column.length == 1.2
+    assert column.diameter == 2.4
+
+
+def test_dependency_chain_receives_rounded_dependent_value(space_with_column, column):
+    a = RangedParameter("a", float, lb=0.0, ub=10.0)
+    b = RangedParameter("b", float, lb=0.0, ub=10.0, significant_digits=2)
+    c = RangedParameter("c", float, lb=0.0, ub=100.0)
+    for p in (a, b, c):
+        space_with_column.add_parameter(p)
+    space_with_column.add_dependency(b, [a], transform=lambda x: x / 3)
+    space_with_column.add_dependency(c, [b], transform=lambda x: 3 * x)
+    resolved = space_with_column.resolve({"a": 1.0})
+    assert resolved["b"] == 0.33
+    assert resolved["c"] == pytest.approx(0.99)
+
+
 def test_set_values_writes_categorical_through_mapper(space_with_column, column):
     space_with_column.add_parameter(
         ChoiceParameter("mode", ["gradient", "isocratic"]), path="mode"

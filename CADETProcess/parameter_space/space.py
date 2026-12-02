@@ -496,7 +496,9 @@ class ParameterSpace:
         """Resolve a named independent assignment to the full parameter assignment.
 
         Dependent parameter values are computed from the independent values in
-        topological order.
+        topological order.  Each value is rounded to its parameter's
+        ``significant_digits`` before any dependency consumes it, so the
+        resolved values satisfy the declared transforms.
 
         Parameters
         ----------
@@ -545,7 +547,11 @@ class ParameterSpace:
                 f"Assignment misses independent parameters: {missing!r}."
             )
 
-        values: dict[str, Any] = dict(assignment)
+        parameters = {p.name: p for p in self._parameters}
+        values: dict[str, Any] = {
+            name: self._round(parameters[name], value)
+            for name, value in assignment.items()
+        }
         changed = True
         while changed:
             changed = False
@@ -557,7 +563,7 @@ class ParameterSpace:
                     args = [values[p.name] for p in dep.independent_parameters]
                 except KeyError:
                     continue
-                values[name] = dep.transform(*args)
+                values[name] = self._round(parameters[name], dep.transform(*args))
                 changed = True
         unresolved = [p.name for p in self._parameters if p.name not in values]
         if unresolved:
@@ -566,6 +572,13 @@ class ParameterSpace:
                 "Check dependency declarations."
             )
         return {p.name: values[p.name] for p in self._parameters}
+
+    @staticmethod
+    def _round(parameter: ParameterBase, value: Any) -> Any:
+        """Round *value* to the significant digits of *parameter*, if it has any."""
+        if isinstance(parameter, RangedParameter) and parameter.significant_digits is not None:
+            return float(round_to_significant_digits(value, parameter.significant_digits))
+        return value
 
     def _resolve_all_values(self, x_independent: npt.ArrayLike) -> dict[str, Any]:
         """Resolve an independent-value vector; vector adapter over ``resolve``.
@@ -978,12 +991,7 @@ class ParameterSpace:
 
         # Validate every value before the first write, so a rejected value
         # leaves the targets untouched.
-        validated = {}
-        for p in self._parameters:
-            value = all_values[p.name]
-            if isinstance(p, RangedParameter) and p.significant_digits is not None:
-                value = float(round_to_significant_digits(value, p.significant_digits))
-            validated[p.name] = p.validate(value)
+        validated = {p.name: p.validate(all_values[p.name]) for p in self._parameters}
 
         for name, value in validated.items():
             if name in self._mappers:
