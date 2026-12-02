@@ -75,9 +75,12 @@ class RangedParameter(ParameterBase):
         ``float`` accepts any real-valued scalar, including integers and NumPy
         real scalars.
     lb : float
-        Lower bound (inclusive).  Defaults to ``-inf``.
+        Lower bound (inclusive).  Defaults to ``-inf``.  Assignable after
+        construction; the normalizer follows.
     ub : float
-        Upper bound (inclusive).  Defaults to ``+inf``.
+        Upper bound (inclusive).  Defaults to ``+inf``.  Assignable after
+        construction; the normalizer follows.  Finite bounds of an ``int``
+        parameter must be whole numbers.
     normalization : {"auto", "linear", "log"} or None
         Normalization scheme.  ``None`` means no normalization (identity).
         Requires finite bounds when set.
@@ -165,6 +168,13 @@ class RangedParameter(ParameterBase):
             raise ValueError(
                 f"Parameter {self.name!r}: lower bound must be < upper bound, "
                 f"got lb={lb}, ub={ub}."
+            )
+        if self._parameter_type is int and not all(
+            math.isinf(bound) or float(bound).is_integer() for bound in (lb, ub)
+        ):
+            raise ValueError(
+                f"Parameter {self.name!r}: bounds of an int parameter must be "
+                f"whole numbers, got lb={lb}, ub={ub}."
             )
         normalizer = self._build_normalizer(lb, ub)
         self._lb = lb

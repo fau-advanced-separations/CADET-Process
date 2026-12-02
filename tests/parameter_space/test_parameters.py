@@ -102,6 +102,23 @@ def test_nan_value_is_rejected(float_param):
         float_param.validate(math.nan)
 
 
+@pytest.mark.parametrize("lb, ub", [(0.1, 0.9), (0.5, 3.5), (0, 2.5)])
+def test_int_parameter_requires_whole_number_bounds(lb, ub):
+    with pytest.raises(ValueError, match="whole numbers"):
+        RangedParameter(name="n", parameter_type=int, lb=lb, ub=ub)
+
+
+@pytest.mark.parametrize("lb, ub", [(0.0, 3.0), (np.int64(1), 4), (-math.inf, 3), (0, math.inf)])
+def test_int_parameter_accepts_whole_or_infinite_bounds(lb, ub):
+    RangedParameter(name="n", parameter_type=int, lb=lb, ub=ub)
+
+
+def test_int_bound_update_requires_whole_number(int_param):
+    with pytest.raises(ValueError, match="whole numbers"):
+        int_param.ub = 5.5
+    assert int_param.ub == 10
+
+
 def test_normalization_requires_finite_bounds():
     with pytest.raises(ValueError, match="finite bounds"):
         RangedParameter(name="p", lb=0.0, ub=float("inf"), normalization="linear")
