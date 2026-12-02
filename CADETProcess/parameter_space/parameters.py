@@ -15,8 +15,6 @@ import numbers
 from abc import ABC, abstractmethod
 from typing import Any, Literal, Optional
 
-import numpy as np
-
 from CADETProcess.parameter_space.normalize import (
     AutoNormalizer,
     LinearNormalizer,
@@ -162,7 +160,8 @@ class RangedParameter(ParameterBase):
         The normalizer is built before anything is stored, so a rejected
         update leaves the parameter unchanged.
         """
-        if lb >= ub:
+        # Written as a negation so that a NaN bound fails the check too.
+        if not lb < ub:
             raise ValueError(
                 f"Parameter {self.name!r}: lower bound must be < upper bound, "
                 f"got lb={lb}, ub={ub}."
@@ -175,7 +174,7 @@ class RangedParameter(ParameterBase):
     def _build_normalizer(self, lb: float, ub: float) -> NormalizerBase:
         if self._normalization is None:
             return NullNormalizer(lb_input=lb, ub_input=ub)
-        if np.isinf(lb) or np.isinf(ub):
+        if not (math.isfinite(lb) and math.isfinite(ub)):
             raise ValueError(
                 f"Parameter {self.name!r}: normalization requires finite bounds."
             )

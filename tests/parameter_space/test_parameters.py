@@ -85,6 +85,23 @@ def test_normalize_roundtrip(norm, lb, ub, value, expected):
     assert p.denormalize(p.normalize(value)) == pytest.approx(value, rel=1e-5)
 
 
+@pytest.mark.parametrize("lb, ub", [(math.nan, 1.0), (0.0, math.nan)])
+def test_nan_bounds_raise(lb, ub):
+    with pytest.raises(ValueError, match="lower bound"):
+        RangedParameter(name="p", lb=lb, ub=ub)
+
+
+def test_nan_bound_update_keeps_parameter_unchanged(float_param):
+    with pytest.raises(ValueError, match="lower bound"):
+        float_param.ub = math.nan
+    assert not math.isnan(float_param.ub)
+
+
+def test_nan_value_is_rejected(float_param):
+    with pytest.raises(ValueError, match="outside"):
+        float_param.validate(math.nan)
+
+
 def test_normalization_requires_finite_bounds():
     with pytest.raises(ValueError, match="finite bounds"):
         RangedParameter(name="p", lb=0.0, ub=float("inf"), normalization="linear")
