@@ -47,7 +47,7 @@ class Metric:
     ) -> None:
         if not isinstance(name, str) or not name:
             raise ValueError("Metric name must be a non-empty string.")
-        self.name = name
+        self._name = name
         self._declare(n_metrics, coords, labels)
 
     def _declare(
@@ -70,13 +70,13 @@ class Metric:
                     f"{shape} declared via coords."
                 )
             self._shape = shape
-            self.n_metrics = derived
+            self._n_metrics = derived
         else:
             self._coords = None
             n = 1 if n_metrics is None else int(n_metrics)
             if n < 1:
                 raise ValueError(f"Metric {name!r}: n_metrics must be >= 1.")
-            self.n_metrics = n
+            self._n_metrics = n
             self._shape = () if n == 1 else (n,)
 
         self.labels = labels
@@ -111,6 +111,16 @@ class Metric:
                 f"from {self.n_metrics} to {other.n_metrics}."
             )
         self._declare(other.n_metrics, other.coords, other._labels)
+
+    @property
+    def name(self) -> str:
+        """Name identifying this metric within a ``MetricSpace``."""
+        return self._name
+
+    @property
+    def n_metrics(self) -> int:
+        """Number of scalar entries."""
+        return self._n_metrics
 
     @property
     def shape(self) -> tuple[int, ...]:
