@@ -30,6 +30,7 @@ from tests.optimization.conftest import (
     NonlinearLinearConstraintsSooTestProblem,
     Rosenbrock,
     TestProblem,
+    make_optimization_problem,
 )
 
 # %% Optimizer Setup
@@ -282,3 +283,10 @@ def test_resume_from_checkpoint(
 
 if __name__ == "__main__":
     pytest.main([__file__])
+
+
+def test_check_x0_absorbs_rounding_in_equality_residual():
+    """var_0 - var_1 == 0 holds up to floating-point rounding at 0.3, 0.1 + 0.2."""
+    problem = make_optimization_problem(n_lineqcon=1)
+    flag, _ = SLSQP().check_x0(problem, [0.3, 0.1 + 0.2])
+    assert flag

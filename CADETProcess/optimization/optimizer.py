@@ -68,7 +68,7 @@ class OptimizerBase(Structure):
         The default is 0.0.
     cv_lineqcon_tol : float
         Tolerance for linear equality constraints violation.
-        The default is 0.0.
+        The default is 1e-6, which absorbs floating-point rounding.
     cv_nonlincon_tol : float
         Tolerance for nonlinear constraints violation.
         The default is 0.0.
@@ -109,7 +109,7 @@ class OptimizerBase(Structure):
     f_tol = UnsignedFloat()
 
     cv_bounds_tol = UnsignedFloat(default=0.0)
-    cv_lineqcon_tol = UnsignedFloat(default=0.0)
+    cv_lineqcon_tol = UnsignedFloat(default=1e-6)
     cv_lincon_tol = UnsignedFloat(default=0.0)
     cv_nonlincon_tol = UnsignedFloat(default=0.0)
 

@@ -847,7 +847,7 @@ class Population:
         self,
         cv_bounds_tol: float = 0.0,
         cv_lincon_tol: float = 0.0,
-        cv_lineqcon_tol: float = 0.0,
+        cv_lineqcon_tol: float = 1e-6,
         cv_nonlincon_tol: float = 0.0,
     ) -> np.ndarray:
         """Boolean mask of rows satisfying all constraints within tolerances.
@@ -876,12 +876,12 @@ class Population:
 
     @property
     def feasible(self) -> "Population":
-        """Rows satisfying all constraints (zero tolerance)."""
+        """Rows satisfying all constraints (default tolerances of `is_feasible`)."""
         return self[self.is_feasible()]
 
     @property
     def infeasible(self) -> "Population":
-        """Rows violating at least one constraint (zero tolerance)."""
+        """Rows violating at least one constraint (default tolerances of `is_feasible`)."""
         return self[~self.is_feasible()]
 
     # ── Dominance and similarity ──────────────────────────────────────────────
@@ -1414,7 +1414,7 @@ class ParetoFront(Population):
         parameter_space: Optional[ParameterSpace] = None,
         cv_bounds_tol: float = 0.0,
         cv_lincon_tol: float = 0.0,
-        cv_lineqcon_tol: float = 0.0,
+        cv_lineqcon_tol: float = 1e-6,
         cv_nonlincon_tol: float = 0.0,
     ) -> None:
         self.similarity_tol = similarity_tol
