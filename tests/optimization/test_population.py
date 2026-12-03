@@ -3,7 +3,13 @@ import pytest
 from CADETProcess import CADETProcessError
 from CADETProcess.metric_space import Metric, MetricSpace
 from CADETProcess.optimization import IndividualView, ParetoFront, Population
-from CADETProcess.parameter_space import ParameterSpace, RangedParameter
+from CADETProcess.parameter_space import (
+    ChoiceParameter,
+    LinearConstraint,
+    LinearEqualityConstraint,
+    ParameterSpace,
+    RangedParameter,
+)
 
 
 @pytest.fixture
@@ -370,6 +376,68 @@ def test_feasible_infeasible_split(mixed_population):
     assert len(mixed_population.feasible) == 1
     assert len(mixed_population.infeasible) == 1
     assert mixed_population.feasible.X["resin"][0] == "A"
+
+
+@pytest.fixture
+def mixed_parameter_space():
+    """Numeric, categorical and dependent parameters with linear constraints."""
+    space = ParameterSpace()
+    flow = RangedParameter("flow", lb=0.0, ub=2.0)
+    resin = ChoiceParameter("resin", ["A", "B"])
+    length = RangedParameter("length", lb=0.0, ub=1.0)
+    volume = RangedParameter("volume", lb=0.0, ub=2.0)
+    for p in (flow, resin, length, volume):
+        space.add_parameter(p)
+    space.add_dependency(volume, [length], lambda x: 2 * x)
+    space.add_linear_constraint(
+        LinearConstraint([flow, length], lhs=[1, 1], b=2.0)
+    )
+    space.add_linear_equality_constraint(
+        LinearEqualityConstraint([flow, length], lhs=[1, -1], b=0.5)
+    )
+    return space
+
+
+def test_parameter_side_violations_with_categorical(
+    objective_space, mixed_parameter_space
+):
+    """Bounds and linear constraints are measured on named values."""
+    pop = Population(
+        X={
+            "flow": [1.0, 2.5],
+            "resin": ["A", "B"],
+            "length": [0.5, 0.5],
+            "volume": [1.0, 1.0],
+        },
+        metrics={"f": [0.0, 0.0]},
+        metric_space=objective_space,
+        parameter_space=mixed_parameter_space,
+    )
+
+    np.testing.assert_allclose(
+        pop.cv_bounds,
+        [
+            [-1.0, -0.5, -1.0, -1.0, -0.5, -1.0],
+            [-2.5, -0.5, -1.0, 0.5, -0.5, -1.0],
+        ],
+    )
+    np.testing.assert_allclose(pop.cv_lincon, [[-0.5], [1.0]])
+    np.testing.assert_allclose(pop.cv_lineqcon, [[0.0], [1.5]])
+    np.testing.assert_array_equal(pop.is_feasible(), [True, False])
+
+
+def test_is_feasible_rejects_values_outside_parameter_domain(objective_space):
+    """An unknown category or a non-integer value is infeasible, as in ParameterSpace."""
+    space = ParameterSpace()
+    space.add_parameter(ChoiceParameter("resin", ["A", "B"]))
+    space.add_parameter(RangedParameter("n_col", int, lb=1, ub=100))
+    pop = Population(
+        X={"resin": ["A", "C", "A"], "n_col": [25, 25, 25.5]},
+        metrics={"f": [0.0, 0.0, 0.0]},
+        metric_space=objective_space,
+        parameter_space=space,
+    )
+    np.testing.assert_array_equal(pop.is_feasible(), [True, False, False])
 
 
 # ── Dominance and similarity ──────────────────────────────────────────────────
