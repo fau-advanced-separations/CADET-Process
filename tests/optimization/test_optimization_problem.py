@@ -1203,6 +1203,27 @@ def test_check_individual_infeasible_lincon(op_with_linear_constraint):
     assert not op_with_linear_constraint.check_individual([0.9, 0.1])
 
 
+def test_check_individual_tolerances_are_separate(op_with_linear_constraint):
+    # var_0 - var_1 <= 0 is exceeded by 0.05; both values are within bounds
+    x = [0.55, 0.5]
+    assert not op_with_linear_constraint.check_individual(x, cv_bounds_tol=0.1)
+    assert op_with_linear_constraint.check_individual(x, cv_lincon_tol=0.1)
+
+
+def test_check_individual_per_parameter_bounds_tolerance():
+    op = make_optimization_problem()
+    # var_0 exceeds its upper bound of 1 by 0.05
+    assert op.check_individual([1.05, 0.5], cv_bounds_tol=[0.1, 0.0])
+    assert not op.check_individual([1.05, 0.5], cv_bounds_tol=[0.0, 0.1])
+
+
+def test_check_individual_equality_tolerance_default():
+    """A rounding-level equality residual passes by default."""
+    op = make_optimization_problem(n_lineqcon=1)
+    assert op.check_individual([0.3, 0.1 + 0.2])
+    assert not op.check_individual([0.3, 0.4])
+
+
 def test_check_individual_with_nonlinear_constraint():
     op = OptimizationProblem("nlc", use_diskcache=False)
     op.add_variable("x", lb=0, ub=2)

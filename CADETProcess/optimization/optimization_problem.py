@@ -1009,13 +1009,17 @@ class OptimizationProblem(Problem):
 
         *tol* is a scalar or one value per parameter (registration order).
         """
+        violations = self.evaluate_bounds(x, get_dependent_values=True)
+        return bool(np.all(violations <= self._bounds_tolerance(tol)))
+
+    def _bounds_tolerance(self, tol: float | npt.ArrayLike) -> np.ndarray:
+        """Expand a scalar or per-parameter *tol* to the ``evaluate_bounds`` layout."""
         space = self._parameter_space
         tol_all = np.broadcast_to(np.asarray(tol, dtype=float), space.n_parameters)
         tol_numeric = np.array(
             [t for p, t in zip(space.parameters, tol_all) if isinstance(p, RangedParameter)]
         )
-        violations = self.evaluate_bounds(x, get_dependent_values=True)
-        return bool(np.all(violations <= np.concatenate([tol_numeric, tol_numeric])))
+        return np.concatenate([tol_numeric, tol_numeric])
 
     # ── Linear constraints ─────────────────────────────────────────────────────
 
@@ -1259,7 +1263,14 @@ class OptimizationProblem(Problem):
     def get_chebyshev_center(
         self, include_dependent_variables: bool = True
     ) -> np.ndarray:
-        """Compute the Chebyshev center of the independent-variable polytope."""
+        """Compute the Chebyshev center of the independent-variable polytope.
+
+        Raises
+        ------
+        ValueError
+            If the problem has categorical variables, which have no center,
+            or if any independent variable is unbounded.
+        """
         from CADETProcess.parameter_space.sampling import chebyshev_center
 
         assignment = chebyshev_center(self._parameter_space)
@@ -1322,12 +1333,15 @@ class OptimizationProblem(Problem):
         check_nonlinear_constraints: bool = True,
         untransform: bool = False,
         get_dependent_values: bool = True,
-        cv_bounds_tol: float = 0.0,
+        cv_bounds_tol: float | npt.ArrayLike = 0.0,
         cv_lincon_tol: float = 0.0,
-        cv_lineqcon_tol: float = 0.0,
+        cv_lineqcon_tol: float = 1e-6,
         cv_nonlincon_tol: float = 0.0,
     ) -> bool:
         """Return True if *x* is feasible.
+
+        Parameter domains, bounds and linear constraints are checked by
+        ``ParameterSpace.is_feasible``; nonlinear constraints are evaluated here.
 
         Parameters
         ----------
@@ -1342,23 +1356,26 @@ class OptimizationProblem(Problem):
             full vector is resolved internally.  When False, *x* is treated as
             the full parameter vector.
         cv_bounds_tol, cv_lincon_tol, cv_lineqcon_tol, cv_nonlincon_tol : float
-            Per-check violation tolerances.
+            Per-check violation tolerances.  *cv_bounds_tol* may also hold one
+            value per parameter (registration order).  The default
+            *cv_lineqcon_tol* absorbs floating-point rounding in equality
+            residuals.
         """
         x = np.asarray(x, dtype=float).ravel()
         if untransform:
             x = self.untransform(x)
-        if get_dependent_values:
-            x = self._resolve_full_vector(x)
-
-        ind = self.get_independent_values(x)
-        if not self.check_bounds(ind, cv_bounds_tol):
-            return False
-        if not self.check_linear_constraints(x, cv_lincon_tol, get_dependent_values=False):
-            return False
-        if not self.check_linear_equality_constraints(
-            x, cv_lineqcon_tol, get_dependent_values=False
+        assignment = self._resolved_assignment(x, get_dependent_values)
+        if not self._parameter_space.is_feasible(
+            assignment,
+            tol_bounds=self._bounds_tolerance(cv_bounds_tol),
+            tol_lincon=cv_lincon_tol,
+            tol_lineqcon=cv_lineqcon_tol,
         ):
             return False
+        if get_dependent_values:
+            x = np.array(
+                [assignment[p.name] for p in self._parameter_space.parameters]
+            )
         if check_nonlinear_constraints and self._nonlinear_constraints:
             try:
                 if not self.check_nonlinear_constraints(

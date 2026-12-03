@@ -704,8 +704,9 @@ class ParameterSpace:
     def is_feasible(
         self,
         assignment: Mapping[str, Any],
-        tol: float = 0.0,
-        tol_eq: float = 1e-6,
+        tol_bounds: float = 0.0,
+        tol_lincon: float = 0.0,
+        tol_lineqcon: float = 1e-6,
     ) -> bool:
         """Return whether a resolved assignment is valid and satisfies all constraints.
 
@@ -717,10 +718,13 @@ class ParameterSpace:
         ----------
         assignment : Mapping
             Resolved assignment of all parameters, as returned by ``resolve``.
-        tol : float
-            Tolerance on bounds and inequality constraints (inclusive).
-        tol_eq : float
-            Tolerance on equality constraints.
+        tol_bounds : float
+            Tolerance on the bounds (inclusive).
+        tol_lincon : float
+            Tolerance on the linear inequality constraints (inclusive).
+        tol_lineqcon : float
+            Tolerance on the absolute residuals of the linear equality
+            constraints; the default absorbs floating-point rounding.
 
         Raises
         ------
@@ -733,10 +737,11 @@ class ParameterSpace:
         if not all(self._in_domain(p, assignment[p.name]) for p in self._parameters):
             return False
         return bool(
-            np.all(self.evaluate_bounds(assignment) <= tol)
-            and np.all(self.evaluate_linear_constraints(assignment) <= tol)
+            np.all(self.evaluate_bounds(assignment) <= tol_bounds)
+            and np.all(self.evaluate_linear_constraints(assignment) <= tol_lincon)
             and np.all(
-                np.abs(self.evaluate_linear_equality_constraints(assignment)) <= tol_eq
+                np.abs(self.evaluate_linear_equality_constraints(assignment))
+                <= tol_lineqcon
             )
         )
 
