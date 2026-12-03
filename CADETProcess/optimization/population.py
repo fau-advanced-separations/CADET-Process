@@ -16,7 +16,7 @@ data.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any, Optional
 
 import matplotlib.pyplot as plt
@@ -26,7 +26,11 @@ from addict import Dict
 
 from CADETProcess import CADETProcessError, plotting
 from CADETProcess.metric_space import Metric, MetricSpace
-from CADETProcess.parameter_space import ParameterSpace, TransformedSpace
+from CADETProcess.parameter_space import (
+    ParameterSpace,
+    RangedParameter,
+    TransformedSpace,
+)
 
 __all__ = ["IndividualView", "Population", "ParetoFront"]
 
@@ -789,32 +793,44 @@ class Population:
 
     # ── Projections: parameter-side violations ────────────────────────────────
 
+    def _parameter_violations(self, evaluate: Callable, n_columns: int) -> np.ndarray:
+        """Stack ``evaluate(assignment)`` over the rows, ``(n, n_columns)``."""
+        names = self._aligned_names()
+        rows = [
+            evaluate({name: self._X[name][i] for name in names})
+            for i in range(self._n)
+        ]
+        return np.array(rows, dtype=float).reshape(self._n, n_columns)
+
     @property
     def cv_bounds(self) -> np.ndarray:
-        """Bound violations ``[lb - x, x - ub]`` per row (positive = violated)."""
+        """Bound violations ``[lb - x, x - ub]`` per row (positive = violated).
+
+        Columns follow ``ParameterSpace.evaluate_bounds``: numeric parameters
+        only, so categorical parameters add no columns.
+        """
         space = self._require_parameter_space()
-        x = self.x.astype(float)
-        lb = space.lower_bounds
-        ub = space.upper_bounds
-        return np.hstack([lb - x, x - ub])
+        n_numeric = sum(isinstance(p, RangedParameter) for p in space.parameters)
+        return self._parameter_violations(space.evaluate_bounds, 2 * n_numeric)
 
     @property
     def cv_lincon(self) -> np.ndarray:
         """Linear inequality constraint violations ``A @ x - b`` per row."""
         space = self._require_parameter_space()
-        A, b = space.A, space.b
-        if A.shape[0] == 0:
-            return np.empty((self._n, 0))
-        return self.x.astype(float) @ A.T - b
+        return self._parameter_violations(
+            space.evaluate_linear_constraints, len(space.linear_constraints)
+        )
 
     @property
     def cv_lineqcon(self) -> np.ndarray:
         """Absolute linear equality constraint residuals per row."""
         space = self._require_parameter_space()
-        A_eq, b_eq = space.A_eq, space.b_eq
-        if A_eq.shape[0] == 0:
-            return np.empty((self._n, 0))
-        return np.abs(self.x.astype(float) @ A_eq.T - b_eq)
+        return np.abs(
+            self._parameter_violations(
+                space.evaluate_linear_equality_constraints,
+                len(space.linear_equality_constraints),
+            )
+        )
 
     @property
     def cv(self) -> np.ndarray:
@@ -836,18 +852,23 @@ class Population:
     ) -> np.ndarray:
         """Boolean mask of rows satisfying all constraints within tolerances.
 
-        Bound and linear-constraint checks require a ``parameter_space``
-        and are skipped without one.
+        Parameter-side checks (integer values, categorical choices, bounds,
+        linear constraints) use ``ParameterSpace.is_feasible`` per row; they
+        require a ``parameter_space`` and are skipped without one.
         """
         mask = np.ones(self._n, dtype=bool)
         if self._parameter_space is not None:
-            mask &= np.all(self.cv_bounds <= cv_bounds_tol, axis=1)
-            cv_lincon = self.cv_lincon
-            if cv_lincon.shape[1] > 0:
-                mask &= np.all(cv_lincon <= cv_lincon_tol, axis=1)
-            cv_lineqcon = self.cv_lineqcon
-            if cv_lineqcon.shape[1] > 0:
-                mask &= np.all(cv_lineqcon <= cv_lineqcon_tol, axis=1)
+            space = self._parameter_space
+            names = self._aligned_names()
+            mask &= [
+                space.is_feasible(
+                    {name: self._X[name][i] for name in names},
+                    tol_bounds=cv_bounds_tol,
+                    tol_lincon=cv_lincon_tol,
+                    tol_lineqcon=cv_lineqcon_tol,
+                )
+                for i in range(self._n)
+            ]
         cv_nonlincon = self.cv_nonlincon
         if cv_nonlincon.shape[1] > 0:
             mask &= np.all(cv_nonlincon <= cv_nonlincon_tol, axis=1)
