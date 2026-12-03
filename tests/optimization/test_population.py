@@ -661,3 +661,17 @@ def test_metric_space_spec_restores_axis_order_from_sorted_coords():
 
     assert restored.metrics_dict["v"].dims == ("stage", "case")
     assert restored.metrics_dict["v"].shape == (3, 2)
+
+
+def test_is_feasible_absorbs_rounding_in_equality_residual(
+    objective_space, mixed_parameter_space
+):
+    """flow - length == 0.5 holds up to floating-point rounding at 0.7, 0.2."""
+    pop = Population(
+        X={"flow": [0.7], "resin": ["A"], "length": [0.2], "volume": [0.4]},
+        metrics={"f": [0.0]},
+        metric_space=objective_space,
+        parameter_space=mixed_parameter_space,
+    )
+    assert pop.cv_lineqcon[0, 0] > 0
+    np.testing.assert_array_equal(pop.is_feasible(), [True])

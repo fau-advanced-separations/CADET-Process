@@ -214,7 +214,7 @@ class OptimizationResults(Structure):
             parameter_space=problem.parameter_space,
             cv_bounds_tol=getattr(optimizer, "cv_bounds_tol", 0.0) or 0.0,
             cv_lincon_tol=getattr(optimizer, "cv_lincon_tol", 0.0) or 0.0,
-            cv_lineqcon_tol=getattr(optimizer, "cv_lineqcon_tol", 0.0) or 0.0,
+            cv_lineqcon_tol=getattr(optimizer, "cv_lineqcon_tol", 1e-6) or 0.0,
             cv_nonlincon_tol=getattr(optimizer, "cv_nonlincon_tol", 0.0) or 0.0,
         )
 
