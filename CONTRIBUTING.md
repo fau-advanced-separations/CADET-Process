@@ -8,7 +8,7 @@ If you need further guidance, you can find our team on the [CADET-Forum](https:/
 
 To contribute to **CADET-Process**, we recommend using [conda-forge](https://conda-forge.org/) to manage your environment.
 This is necessary because **CADET-Core** is distributed via **conda-forge**.
-Otherwise, you will need to [build and install it from source](https://cadet.github.io/master/getting_started/installation_core.html#install-from-source).
+Otherwise, you will need to [build and install it from source](https://cadet.github.io/core/master/getting_started/installation_core.html#install-from-source).
 
 A recommended conda environment file would look like this:
 
