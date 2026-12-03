@@ -3,10 +3,11 @@
 ``TransformedSpace`` wraps a ``ParameterSpace`` and presents bounds and constraint
 matrices in normalized coordinates.  It has no write method: the single write path
 is ``ParameterSpace.set_values``, and vector-coordinate callers compose explicitly,
-``space.set_values(ts.decode(space.denormalize(x)))``.  Three spaces are in play:
+``space.set_values(ts.decode(ts.denormalize(x)))``.  Three spaces are in play:
 
-* **Optimizer space** — the ``n_variables`` independent parameters in normalized
-  coordinates; the domain the optimizer directly controls.
+* **Optimizer space** — the independent numeric parameters in normalized
+  coordinates; the domain the optimizer directly controls.  Dependent and
+  categorical parameters have no position.
 * **Physical space** — the full parameter set in original units, owned by
   ``ParameterSpace``.
 * **Dependency manifold** — the surface defined by dependency transforms; not
@@ -24,7 +25,7 @@ apply across axes.
 
 Linear constraint transformation
 ---------------------------------
-Constraints are defined over the optimizer basis (independent parameters only).
+Constraints are defined over the optimizer basis (independent numeric parameters only).
 Dependent parameters are excluded: lifting constraints through the dependency embedding
 is not defined in the linear constraint formalism, so their coefficients are dropped
 and the constraint is relaxed.  Optimizers that consume these matrices therefore reject
@@ -86,7 +87,7 @@ class TransformedSpace:
         )
         ts = TransformedSpace(space)
         # 0.5 normalized → 0.55 physical
-        space.set_values(ts.decode(space.denormalize([0.5])))
+        space.set_values(ts.decode(ts.denormalize([0.5])))
     """
 
     def __init__(self, space: ParameterSpace) -> None:
@@ -116,8 +117,12 @@ class TransformedSpace:
 
     @property
     def n_variables(self) -> int:
-        """Number of independent (optimizer-facing) variables."""
-        return self._space.n_variables
+        """Length of the numeric vector: independent numeric parameters only.
+
+        Categorical parameters have no position, so this can be smaller than
+        ``ParameterSpace.n_variables``.
+        """
+        return len(self._numeric_independent_parameters)
 
     # ── Normalized bounds ─────────────────────────────────────────────────────
 
@@ -131,7 +136,7 @@ class TransformedSpace:
         physical-unit value.  The result is a mixed-coordinate vector: axes are not
         globally comparable.
         """
-        return self._space.normalize(self._space.lower_bounds_independent)
+        return self.normalize([p.lb for p in self._numeric_independent_parameters])
 
     @property
     def upper_bounds(self) -> np.ndarray:
@@ -143,7 +148,7 @@ class TransformedSpace:
         physical-unit value.  The result is a mixed-coordinate vector: axes are not
         globally comparable.
         """
-        return self._space.normalize(self._space.upper_bounds_independent)
+        return self.normalize([p.ub for p in self._numeric_independent_parameters])
 
     # ── Vectorization ─────────────────────────────────────────────────────────
 
@@ -262,6 +267,58 @@ class TransformedSpace:
             for p in self._space.independent_parameters
         }
 
+    # ── Normalization ─────────────────────────────────────────────────────────
+
+    def _check_length(self, x: npt.ArrayLike) -> np.ndarray:
+        numeric = self._numeric_independent_parameters
+        vals = np.asarray(x, dtype=float).ravel()
+        if vals.size != len(numeric):
+            raise ValueError(f"Expected {len(numeric)} numeric values, got {vals.size}.")
+        return vals
+
+    def normalize(self, x_num: npt.ArrayLike) -> np.ndarray:
+        """Map a numeric vector from physical units to normalized coordinates.
+
+        Continuous parameters use their normalizer; integer parameters and
+        parameters without normalization keep their physical value.  Values
+        outside the bounds are extrapolated, not rejected, so an infeasible
+        candidate stays measurable.
+        """
+        vals = self._check_length(x_num)
+        return np.array(
+            [
+                p.normalize(v) if p.parameter_type is float else v
+                for p, v in zip(self._numeric_independent_parameters, vals)
+            ],
+            dtype=float,
+        )
+
+    def denormalize(self, x_norm: npt.ArrayLike) -> np.ndarray:
+        """Map a numeric vector from normalized coordinates to physical units.
+
+        Inverse of ``normalize``; values outside the normalized bounds are
+        extrapolated, not rejected.
+        """
+        vals = self._check_length(x_norm)
+        return np.array(
+            [
+                p.denormalize(v) if p.parameter_type is float else v
+                for p, v in zip(self._numeric_independent_parameters, vals)
+            ],
+            dtype=float,
+        )
+
+    def resolve(
+        self,
+        x_num: npt.ArrayLike,
+        categorical_values: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Decode a physical numeric vector and resolve the dependent parameters.
+
+        Shorthand for ``space.resolve(ts.decode(x_num, categorical_values))``.
+        """
+        return self._space.resolve(self.decode(x_num, categorical_values))
+
     # ── Constraint matrices ───────────────────────────────────────────────────
 
     def _assemble_matrices(
@@ -277,7 +334,7 @@ class TransformedSpace:
 
         Returns
         -------
-        A : np.ndarray, shape (n_constraints, n_variables)
+        A : np.ndarray, shape (n_constraints, n_numeric)
         b : np.ndarray, shape (n_constraints,)
 
         Raises
@@ -285,17 +342,16 @@ class TransformedSpace:
         ValueError
             If any constrained parameter uses a non-linear normalizer.
         """
-        n = self._space.n_variables
+        numeric = self._numeric_independent_parameters
+        n = len(numeric)
         n_c = len(constraints)
 
         if n_c == 0:
             return np.zeros((0, n)), np.zeros(0)
 
-        param_index = {
-            p.name: i for i, p in enumerate(self._space.independent_parameters)
-        }
-        lb_phys = self._space.lower_bounds_independent
-        ub_phys = self._space.upper_bounds_independent
+        param_index = {p.name: i for i, p in enumerate(numeric)}
+        lb_phys = np.array([p.lb for p in numeric], dtype=float)
+        ub_phys = np.array([p.ub for p in numeric], dtype=float)
 
         A = np.zeros((n_c, n))
         b = np.empty(n_c)
@@ -352,71 +408,6 @@ class TransformedSpace:
     def b_eq(self) -> np.ndarray:
         """Equality constraint RHS in normalized coordinates, shape ``(m,)``."""
         return self._assemble_matrices(self._space.linear_equality_constraints)[1]
-
-    # ── Validate ──────────────────────────────────────────────────────────────
-
-    def get_dependent_values(self, x: npt.ArrayLike) -> np.ndarray:
-        """Expand normalized independent values to the full physical parameter vector.
-
-        Parameters
-        ----------
-        x : array-like
-            Values for the ``n_variables`` independent parameters in **normalized**
-            coordinates.
-
-        Returns
-        -------
-        np.ndarray
-            Full physical parameter vector of length ``n_parameters``.
-        """
-        return self._space.get_dependent_values(x, denormalize=True)
-
-    def check_bounds(self, x: npt.ArrayLike, tol: float | npt.ArrayLike = 0.0) -> bool:
-        """Return True when *x* (in normalized coordinates) satisfies physical bounds.
-
-        Parameters
-        ----------
-        x : array-like
-            Values for the independent parameters in **normalized** coordinates.
-        tol : float or array-like
-            Per-variable tolerance added to each bound before checking.
-        """
-        x_phys = self._space.denormalize(x)
-        return self._space.check_bounds(x_phys, tol=tol, resolve_dependencies=True)
-
-    def validate_x(
-        self,
-        x: npt.ArrayLike,
-        tol: float = 0.0,
-        tol_eq: float = 1e-6,
-    ) -> bool | np.ndarray:
-        """Return True if *x* (normalized) satisfies bounds and all linear constraints.
-
-        Parameters
-        ----------
-        x : array-like
-            Normalized independent parameter vector, shape ``(n_variables,)`` for a
-            single point or ``(m, n_variables)`` for a population.
-        tol : float
-            Tolerance applied to bounds and inequality constraints (inclusive).
-        tol_eq : float
-            Tolerance applied to equality constraints.
-
-        Returns
-        -------
-        bool or np.ndarray of bool
-            Scalar for a single point; 1-D boolean array for a population.
-        """
-        x_arr = np.asarray(x, dtype=float)
-        population = x_arr.ndim == 2
-        rows = x_arr if population else x_arr[np.newaxis, :]
-        results = [
-            self._space.validate_x(self.get_dependent_values(row), tol=tol, tol_eq=tol_eq)
-            for row in rows
-        ]
-        if population:
-            return np.array(results)
-        return results[0]
 
     # ── Misc ──────────────────────────────────────────────────────────────────
 

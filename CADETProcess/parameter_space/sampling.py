@@ -22,6 +22,7 @@ import numpy as np
 
 from CADETProcess.numerics import round_to_significant_digits
 from CADETProcess.parameter_space.parameters import RangedParameter
+from CADETProcess.parameter_space.transformed_space import TransformedSpace
 
 if TYPE_CHECKING:
     from CADETProcess.parameter_space.space import ParameterSpace
@@ -109,7 +110,7 @@ class SamplerBase(ABC):
             and candidates.shape[1] == n_numeric + len(categorical)
         )
 
-        ts = space.transformed_space
+        ts = TransformedSpace(space)
         rng = np.random.default_rng(seed)
 
         # All inequality constraints are re-checked on the resolved values:
@@ -449,7 +450,7 @@ def chebyshev_center(space: ParameterSpace) -> dict[str, float | int]:
     if Version(hopsy.__version__.strip('"')) < Version("1.7.0b"):
         center = center[:, 0]
 
-    assignment = space.transformed_space.decode(center)
+    assignment = TransformedSpace(space).decode(center)
     for p in space.independent_parameters:
         if p.significant_digits is not None:
             assignment[p.name] = float(

@@ -799,7 +799,7 @@ class EvaluationPipeline:
             Values for the independent parameters by name, in physical units.
             Order-insensitive.  Numeric vectors are an encoding owned by
             ``TransformedSpace``; decode first:
-            ``pipeline.evaluate(space.transformed_space.decode(x))``.
+            ``pipeline.evaluate(TransformedSpace(space).decode(x))``.
         output_names : list[str], optional
             Output names to compute.  `None` computes all registered outputs.
             Requesting a subset exploits pipefunc's lazy evaluation: only the
@@ -826,7 +826,7 @@ class EvaluationPipeline:
                 "evaluate takes a named assignment (Mapping of parameter name "
                 "to value); numeric vectors are an encoding owned by "
                 "TransformedSpace — decode first: "
-                "pipeline.evaluate(space.transformed_space.decode(x))."
+                "pipeline.evaluate(TransformedSpace(space).decode(x))."
             )
 
         if output_names is None:

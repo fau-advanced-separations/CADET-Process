@@ -8,6 +8,7 @@ import pytest
 from CADETProcess.CADETProcessError import CADETProcessError
 from CADETProcess.evaluation_pipeline import EvaluationFailure, EvaluationPipeline
 from CADETProcess.parameter_space.space import ParameterSpace
+from CADETProcess.parameter_space.transformed_space import TransformedSpace
 
 # ── shared fixtures ───────────────────────────────────────────────────────────
 
@@ -297,7 +298,7 @@ def test_same_integer_normalizations_collapse_to_one_entry(single_space):
     pipeline = EvaluationPipeline(single_space)
     pipeline.add_evaluator(counting, output_name="result")
 
-    ts = single_space.transformed_space
+    ts = TransformedSpace(single_space)
     pipeline.evaluate(ts.decode([29.6]))
     pipeline.evaluate(ts.decode([30.4]))  # both round to n=30
     assert call_count == 1

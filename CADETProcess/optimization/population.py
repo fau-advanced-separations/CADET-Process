@@ -26,7 +26,7 @@ from addict import Dict
 
 from CADETProcess import CADETProcessError, plotting
 from CADETProcess.metric_space import Metric, MetricSpace
-from CADETProcess.parameter_space import ParameterSpace
+from CADETProcess.parameter_space import ParameterSpace, TransformedSpace
 
 __all__ = ["IndividualView", "Population", "ParetoFront"]
 
@@ -622,7 +622,7 @@ class Population:
         categorical parameters have no column.
         """
         space = self._require_parameter_space()
-        transformed = space.transformed_space
+        transformed = TransformedSpace(space)
         rows = [
             transformed.encode({name: self._X[name][i] for name in self._X})
             for i in range(self._n)
@@ -640,11 +640,11 @@ class Population:
 
     @property
     def x_transformed(self) -> np.ndarray:
-        """Independent values in normalized coordinates, ``(n, n_independent)``."""
-        space = self._require_parameter_space()
-        x_ind = self.x_independent.astype(float)
-        return np.array([space.normalize(row) for row in x_ind]).reshape(
-            self._n, x_ind.shape[1]
+        """``X_num`` in normalized coordinates, ``(n, n_numeric)``."""
+        transformed = TransformedSpace(self._require_parameter_space())
+        x_num = self.X_num
+        return np.array([transformed.normalize(row) for row in x_num]).reshape(
+            x_num.shape
         )
 
     @property

@@ -272,9 +272,9 @@ def test_check_bounds_normalized(space_with_column):
     )
     ts = TransformedSpace(space_with_column)
     # 0.5 normalized → 5.0 physical, which is within [0, 10]
-    assert ts.check_bounds([0.5]) is True
+    assert space_with_column.is_feasible(ts.resolve(ts.denormalize([0.5])))
     # 1.5 normalized → 15.0 physical, which is outside [0, 10]
-    assert ts.check_bounds([1.5]) is False
+    assert not space_with_column.is_feasible(ts.resolve(ts.denormalize([1.5])))
 
 
 # ── normalization ─────────────────────────────────────────────────────────────
@@ -323,7 +323,7 @@ def test_set_values_normalized_path_composes_through_decode(space_with_column, c
         RangedParameter("length", float, lb=0.0, ub=4.0, normalization="linear"),
         path="length",
     )
-    ts = space_with_column.transformed_space
+    ts = TransformedSpace(space_with_column)
     # 0.5 normalized → 2.0 physical
     space_with_column.set_values(ts.decode(space_with_column.denormalize([0.5])))
     assert column.length == pytest.approx(2.0)

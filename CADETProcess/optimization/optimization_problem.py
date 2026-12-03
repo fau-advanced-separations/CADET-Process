@@ -949,7 +949,7 @@ class OptimizationProblem(Problem):
 
     def set_variables(self, x: npt.ArrayLike) -> None:
         """Write *x* (independent values) into evaluation objects."""
-        self._parameter_space.set_values(self._parameter_space.transformed_space.decode(x))
+        self._parameter_space.set_values(self.transformed_space.decode(x))
 
     def get_variable_value(self, name: str) -> Any:
         """Read the current value of variable *name* from its evaluation object.
@@ -1201,8 +1201,12 @@ class OptimizationProblem(Problem):
 
     @property
     def transformed_space(self) -> TransformedSpace:
-        """Normalized optimizer view of the parameter space."""
-        return self._parameter_space.transformed_space
+        """Normalized optimizer view of the parameter space.
+
+        Built on each access; it stores only the space and derives everything
+        from it, so it never goes stale.
+        """
+        return TransformedSpace(self._parameter_space)
 
     # ── Transform / normalization ─────────────────────────────────────────────
 
@@ -1291,7 +1295,7 @@ class OptimizationProblem(Problem):
             seed=seed,
             include_dependent=False,
         )
-        ts = self._parameter_space.transformed_space
+        ts = self.transformed_space
         rows = []
         for a in assignments:
             x_ind = ts.encode(a)
@@ -2516,7 +2520,7 @@ class OptimizationProblem(Problem):
             return np.empty((len(X), 0))
 
         names = [metric.name for metric in target_functions]
-        decode = self._parameter_space.transformed_space.decode
+        decode = self.transformed_space.decode
 
         row_results: list[dict[str, Any] | None] = [None] * len(X)
         assignments = []
