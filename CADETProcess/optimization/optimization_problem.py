@@ -922,6 +922,23 @@ class OptimizationProblem(Problem):
         all_vals = self._parameter_space._resolve_all_values(x)
         return np.array([all_vals[p.name] for p in self._parameter_space.parameters])
 
+    def _resolved_assignment(
+        self, x: npt.ArrayLike, get_dependent_values: bool
+    ) -> dict[str, Any]:
+        """Convert a physical parameter vector to a resolved named assignment.
+
+        With *get_dependent_values*, *x* holds the independent values in
+        registration order and the dependent ones are resolved; otherwise *x*
+        is a full vector over all parameters and is taken as-is.
+        """
+        values = list(np.asarray(x, dtype=object).ravel())
+        space = self._parameter_space
+        params = space.independent_parameters if get_dependent_values else space.parameters
+        if len(values) != len(params):
+            raise ValueError(f"Expected {len(params)} values, got {len(values)}.")
+        assignment = {p.name: v for p, v in zip(params, values)}
+        return space.resolve(assignment) if get_dependent_values else assignment
+
     def get_independent_values(self, x_all: npt.ArrayLike) -> np.ndarray:
         """Extract independent values from a full parameter vector."""
         x_all = np.asarray(x_all, dtype=float).ravel()
@@ -982,7 +999,9 @@ class OptimizationProblem(Problem):
             When True (default), resolve the full vector from independent
             values first.  When False, the input is used as-is.
         """
-        return self._parameter_space.evaluate_bounds(x, resolve_dependencies=get_dependent_values)
+        return self._parameter_space.evaluate_bounds(
+            self._resolved_assignment(x, get_dependent_values)
+        )
 
     def check_bounds(
         self, x: npt.ArrayLike, tol: float | npt.ArrayLike = 0.0
@@ -1107,7 +1126,7 @@ class OptimizationProblem(Problem):
             values first.  When False, the input is used as-is.
         """
         return self._parameter_space.evaluate_linear_constraints(
-            x, resolve_dependencies=get_dependent_values
+            self._resolved_assignment(x, get_dependent_values)
         )
 
     def check_linear_constraints(
@@ -1155,7 +1174,7 @@ class OptimizationProblem(Problem):
             values first.  When False, the input is used as-is.
         """
         return self._parameter_space.evaluate_linear_equality_constraints(
-            x, resolve_dependencies=get_dependent_values
+            self._resolved_assignment(x, get_dependent_values)
         )
 
     def check_linear_equality_constraints(

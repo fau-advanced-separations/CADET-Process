@@ -568,36 +568,51 @@ def bounded_space(column):
 
 
 def test_evaluate_bounds_feasible_all_nonpositive(bounded_space):
-    cv = bounded_space.evaluate_bounds([0.5])
+    cv = bounded_space.evaluate_bounds({"a": 0.5})
     assert np.all(cv <= 0)
 
 
 def test_evaluate_bounds_lower_violation(bounded_space):
-    cv = bounded_space.evaluate_bounds([-0.2])
+    cv = bounded_space.evaluate_bounds({"a": -0.2})
     # lb - x = 0 - (-0.2) = 0.2 > 0
     assert cv[0] == pytest.approx(0.2)
     assert cv[1] <= 0  # x - ub = -0.2 - 1.0 < 0
 
 
 def test_evaluate_bounds_upper_violation(bounded_space):
-    cv = bounded_space.evaluate_bounds([1.2])
+    cv = bounded_space.evaluate_bounds({"a": 1.2})
     assert cv[0] <= 0  # lb - x = 0 - 1.2 < 0
     # x - ub = 1.2 - 1.0 = 0.2 > 0
     assert cv[1] == pytest.approx(0.2)
 
 
-def test_evaluate_bounds_includes_dependent_variables(space_with_column, column):
-    # evaluate_bounds expects a full vector (independent + dependent);
-    # the output shape is 2 * n_parameters, one pair per parameter.
+def test_evaluate_bounds_includes_dependent_parameters(space_with_dependent):
+    # Output is [lb - x, x - ub] over all numeric parameters, registration order.
+    cv = space_with_dependent.evaluate_bounds(space_with_dependent.resolve({"a": 4.0}))
+    np.testing.assert_allclose(cv, [-4.0, -2.0, -6.0, -3.0])
+
+
+def test_evaluate_bounds_dependent_violation(column):
+    space = ParameterSpace()
+    space.add_case(column)
     a = RangedParameter("a", float, lb=0.0, ub=10.0)
-    b = RangedParameter("b", float, lb=0.0, ub=5.0)
-    space_with_column.add_parameter(a)
-    space_with_column.add_parameter(b)
-    space_with_column.add_dependency(b, [a], transform=lambda x: x * 0.5)
-    # Full resolved vector: a=4.0, b=2.0 — both within bounds
-    cv = space_with_column.evaluate_bounds([4.0, 2.0])
-    assert cv.shape == (4,)  # 2 * n_parameters
-    assert np.all(cv <= 0)
+    b = RangedParameter("b", float, lb=0.0, ub=3.0)  # tight upper bound
+    space.add_parameter(a)
+    space.add_parameter(b)
+    space.add_dependency(b, [a], transform=lambda x: x * 0.5)
+    # a=8.0 → b=4.0 > 3.0; resolve does not reject it, the residual measures it
+    cv = space.evaluate_bounds(space.resolve({"a": 8.0}))
+    assert cv[3] == pytest.approx(1.0)
+
+
+def test_evaluate_bounds_rejects_vector(bounded_space):
+    with pytest.raises(TypeError, match="named assignment"):
+        bounded_space.evaluate_bounds([0.5])
+
+
+def test_evaluate_bounds_rejects_unresolved_assignment(space_with_dependent):
+    with pytest.raises(ValueError, match="misses parameters"):
+        space_with_dependent.evaluate_bounds({"a": 4.0})
 
 
 # ── evaluate_linear_constraints ───────────────────────────────────────────────
@@ -618,14 +633,19 @@ def space_with_lincon(column):
 
 def test_evaluate_linear_constraints_feasible(space_with_lincon):
     # a=0.4, b=0.4 → 0.4 + 0.4 - 1.0 = -0.2 ≤ 0
-    cv = space_with_lincon.evaluate_linear_constraints([0.4, 0.4])
-    assert np.all(cv <= 0)
+    cv = space_with_lincon.evaluate_linear_constraints({"a": 0.4, "b": 0.4})
+    assert cv == pytest.approx([-0.2])
 
 
 def test_evaluate_linear_constraints_violated(space_with_lincon):
     # a=0.6, b=0.6 → 0.6 + 0.6 - 1.0 = 0.2 > 0
-    cv = space_with_lincon.evaluate_linear_constraints([0.6, 0.6])
-    assert cv[0] == pytest.approx(0.2)
+    cv = space_with_lincon.evaluate_linear_constraints({"a": 0.6, "b": 0.6})
+    assert cv == pytest.approx([0.2])
+
+
+def test_evaluate_linear_constraints_without_constraints(bounded_space):
+    cv = bounded_space.evaluate_linear_constraints({"a": 0.5})
+    assert cv.shape == (0,)
 
 
 # ── evaluate_linear_equality_constraints ──────────────────────────────────────
@@ -647,81 +667,84 @@ def space_with_lineqcon(column):
 
 
 def test_evaluate_linear_equality_constraints_satisfied(space_with_lineqcon):
-    cv = space_with_lineqcon.evaluate_linear_equality_constraints([0.3, 0.7])
+    cv = space_with_lineqcon.evaluate_linear_equality_constraints({"a": 0.3, "b": 0.7})
     assert cv == pytest.approx([0.0])
 
 
 def test_evaluate_linear_equality_constraints_violated(space_with_lineqcon):
-    cv = space_with_lineqcon.evaluate_linear_equality_constraints([0.3, 0.5])
+    cv = space_with_lineqcon.evaluate_linear_equality_constraints({"a": 0.3, "b": 0.5})
     # 0.3 + 0.5 - 1.0 = -0.2
     assert cv == pytest.approx([-0.2])
 
 
-# ── evaluate_bounds: resolve_dependencies ────────────────────────────────────
+# ── mixed space: categorical, dependent, constraint ───────────────────────────
 
 
-def test_evaluate_bounds_resolve_dependencies_feasible(space_with_dependent):
-    # Independent x=4.0 → b=2.0; both within [0,10] and [0,5]
-    cv = space_with_dependent.evaluate_bounds([4.0], resolve_dependencies=True)
-    assert np.all(cv <= 0)
-
-
-def test_evaluate_bounds_resolve_dependencies_large_independent_feasible(space_with_dependent):
-    # x=9.0 → b=4.5, within [0,5]; a=9.0 within [0,10]: no violation
-    cv = space_with_dependent.evaluate_bounds([9.0], resolve_dependencies=True)
-    assert np.all(cv <= 0)
-
-
-def test_evaluate_bounds_resolve_dependencies_dependent_violation(space_with_dependent):
-    # Build a space where the derived value violates its own bound.
-    from dataclasses import dataclass
-
-    @dataclass
-    class Obj:
-        val: float = 0.0
-
-    obj = Obj()
+@pytest.fixture
+def mixed_space(column):
+    """Numeric, dependent and categorical parameters with a coupled constraint."""
     space = ParameterSpace()
-    space.add_case(obj)
-    a = RangedParameter("a", float, lb=0.0, ub=10.0)
-    b = RangedParameter("b", float, lb=0.0, ub=3.0)  # tight upper bound
-    space.add_parameter(a)
-    space.add_parameter(b)
-    space.add_dependency(b, [a], transform=lambda x: x * 0.5)
-    # x=8.0 → b=4.0 > 3.0 → violation
-    cv = space.evaluate_bounds([8.0], resolve_dependencies=True)
-    assert any(cv > 0)
-
-
-# ── evaluate_linear_constraints: resolve_dependencies ────────────────────────
-
-
-def test_evaluate_linear_constraints_resolve_dependencies_feasible(space_with_lincon):
-    # [0.4, 0.4]: independent-only; space expands and checks a+b <= 1 → 0.4+0.4-1 = -0.2
-    cv = space_with_lincon.evaluate_linear_constraints([0.4, 0.4], resolve_dependencies=True)
-    assert np.all(cv <= 0)
-
-
-def test_evaluate_linear_constraints_resolve_dependencies_violated(space_with_lincon):
-    cv = space_with_lincon.evaluate_linear_constraints([0.6, 0.6], resolve_dependencies=True)
-    assert cv[0] == pytest.approx(0.2)
-
-
-# ── evaluate_linear_equality_constraints: resolve_dependencies ────────────────
-
-
-def test_evaluate_linear_equality_constraints_resolve_dependencies_satisfied(space_with_lineqcon):
-    cv = space_with_lineqcon.evaluate_linear_equality_constraints(
-        [0.3, 0.7], resolve_dependencies=True
+    space.add_case(column)
+    length = RangedParameter("length", float, lb=0.1, ub=1.0)
+    volume = RangedParameter("volume", float, lb=0.0, ub=0.5)
+    n = RangedParameter("n", int, lb=1, ub=10)
+    resin = ChoiceParameter("resin", ["A", "B"])
+    for p in (length, volume, n, resin):
+        space.add_parameter(p)
+    space.add_dependency(volume, [length], transform=lambda x: 0.6 * x)
+    space.add_linear_constraint(
+        LinearConstraint([length, volume], lhs=[1.0, 1.0], b=1.2)
     )
-    assert cv == pytest.approx([0.0])
+    return space
 
 
-def test_evaluate_linear_equality_constraints_resolve_dependencies_violated(space_with_lineqcon):
-    cv = space_with_lineqcon.evaluate_linear_equality_constraints(
-        [0.3, 0.5], resolve_dependencies=True
+def test_named_checks_accept_categorical_values(mixed_space):
+    full = mixed_space.resolve({"length": 0.5, "n": 3, "resin": "B"})
+    np.testing.assert_allclose(
+        mixed_space.evaluate_bounds(full), [-0.4, -0.3, -2.0, -0.5, -0.2, -7.0]
     )
-    assert cv == pytest.approx([-0.2])
+    assert mixed_space.evaluate_linear_constraints(full) == pytest.approx([-0.4])
+    assert mixed_space.is_feasible(full)
+
+
+def test_is_feasible_rejects_violated_constraint_on_dependent(mixed_space):
+    # length=0.8 → volume=0.48; both within bounds, but 0.8 + 0.48 > 1.2
+    full = mixed_space.resolve({"length": 0.8, "n": 3, "resin": "B"})
+    assert np.all(mixed_space.evaluate_bounds(full) <= 0)
+    assert not mixed_space.is_feasible(full)
+
+
+def test_is_feasible_rejects_bound_violation(mixed_space):
+    full = mixed_space.resolve({"length": 0.5, "n": 11, "resin": "B"})
+    assert not mixed_space.is_feasible(full)
+
+
+def test_is_feasible_bound_tolerance(mixed_space):
+    full = mixed_space.resolve({"length": 1.05, "n": 3, "resin": "A"})
+    full["volume"] = 0.0  # keep the constraint satisfied; only length is out of bounds
+    assert not mixed_space.is_feasible(full)
+    assert mixed_space.is_feasible(full, tol=0.1)
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [("n", 2.5), ("n", True), ("resin", "C"), ("length", "long")],
+)
+def test_is_feasible_rejects_value_outside_domain(mixed_space, name, value):
+    full = mixed_space.resolve({"length": 0.5, "n": 3, "resin": "B"})
+    full[name] = value
+    assert not mixed_space.is_feasible(full)
+
+
+def test_is_feasible_equality_tolerance(space_with_lineqcon):
+    assert space_with_lineqcon.is_feasible({"a": 0.3, "b": 0.7})
+    assert not space_with_lineqcon.is_feasible({"a": 0.3, "b": 0.6})
+    assert space_with_lineqcon.is_feasible({"a": 0.3, "b": 0.6}, tol_eq=0.2)
+
+
+def test_is_feasible_rejects_vector(mixed_space):
+    with pytest.raises(TypeError, match="named assignment"):
+        mixed_space.is_feasible([0.5, 0.3, 3, "B"])
 
 
 # ── get_dependent_values ──────────────────────────────────────────────────────
