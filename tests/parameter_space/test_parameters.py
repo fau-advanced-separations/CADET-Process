@@ -184,6 +184,15 @@ def test_ranged_configuration_is_read_only(attribute, value):
         setattr(p, attribute, value)
 
 
+@pytest.mark.parametrize("attribute", ["lb_input", "ub_input"])
+def test_normalizer_bounds_are_read_only(attribute):
+    """Bounds change through the parameter, which rebuilds its normalizer."""
+    p = RangedParameter(name="p", lb=1.0, ub=10.0, normalization="linear")
+    with pytest.raises(AttributeError):
+        setattr(p.normalizer, attribute, 5.0)
+    assert p.normalize(10.0) == pytest.approx(1.0)
+
+
 # ── ChoiceParameter ───────────────────────────────────────────────────────────
 
 
