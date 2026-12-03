@@ -253,7 +253,7 @@ def test_lower_upper_bounds(space_with_column):
     ([0.5], {}, True),
     ([-0.1], {}, False),
     ([1.1], {}, False),
-    ([1.05], {"tol": 0.1}, True),
+    ([1.05], {"tol_bounds": 0.1}, True),
 ], ids=["within", "below", "above", "within_tolerance"])
 def test_is_feasible_bounds(space_with_column, x, kwargs, expected):
     space_with_column.add_parameter(RangedParameter("a", float, lb=0.0, ub=1.0))
@@ -687,7 +687,15 @@ def test_is_feasible_bound_tolerance(mixed_space):
     full = mixed_space.resolve({"length": 1.05, "n": 3, "resin": "A"})
     full["volume"] = 0.0  # keep the constraint satisfied; only length is out of bounds
     assert not mixed_space.is_feasible(full)
-    assert mixed_space.is_feasible(full, tol=0.1)
+    assert not mixed_space.is_feasible(full, tol_lincon=0.1)
+    assert mixed_space.is_feasible(full, tol_bounds=0.1)
+
+
+def test_is_feasible_linear_constraint_tolerance(mixed_space):
+    # length=0.8 → volume=0.48; 0.8 + 0.48 exceeds 1.2 by 0.08
+    full = mixed_space.resolve({"length": 0.8, "n": 3, "resin": "B"})
+    assert not mixed_space.is_feasible(full, tol_bounds=0.1)
+    assert mixed_space.is_feasible(full, tol_lincon=0.1)
 
 
 @pytest.mark.parametrize(
@@ -703,7 +711,7 @@ def test_is_feasible_rejects_value_outside_domain(mixed_space, name, value):
 def test_is_feasible_equality_tolerance(space_with_lineqcon):
     assert space_with_lineqcon.is_feasible({"a": 0.3, "b": 0.7})
     assert not space_with_lineqcon.is_feasible({"a": 0.3, "b": 0.6})
-    assert space_with_lineqcon.is_feasible({"a": 0.3, "b": 0.6}, tol_eq=0.2)
+    assert space_with_lineqcon.is_feasible({"a": 0.3, "b": 0.6}, tol_lineqcon=0.2)
 
 
 def test_is_feasible_rejects_vector(mixed_space):
