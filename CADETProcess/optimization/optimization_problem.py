@@ -918,8 +918,7 @@ class OptimizationProblem(Problem):
 
     def _resolve_full_vector(self, x: npt.ArrayLike) -> np.ndarray:
         """Resolve a single independent vector to a full parameter vector."""
-        x = np.asarray(x, dtype=float).ravel()
-        all_vals = self._parameter_space._resolve_all_values(x)
+        all_vals = self._resolved_assignment(x, get_dependent_values=True)
         return np.array([all_vals[p.name] for p in self._parameter_space.parameters])
 
     def _resolved_assignment(
@@ -1006,8 +1005,17 @@ class OptimizationProblem(Problem):
     def check_bounds(
         self, x: npt.ArrayLike, tol: float | npt.ArrayLike = 0.0
     ) -> bool:
-        """Return True if all independent values satisfy their bounds."""
-        return self._parameter_space.check_bounds(x, tol=tol, resolve_dependencies=True)
+        """Return True if all parameters, resolved from independent *x*, satisfy their bounds.
+
+        *tol* is a scalar or one value per parameter (registration order).
+        """
+        space = self._parameter_space
+        tol_all = np.broadcast_to(np.asarray(tol, dtype=float), space.n_parameters)
+        tol_numeric = np.array(
+            [t for p, t in zip(space.parameters, tol_all) if isinstance(p, RangedParameter)]
+        )
+        violations = self.evaluate_bounds(x, get_dependent_values=True)
+        return bool(np.all(violations <= np.concatenate([tol_numeric, tol_numeric])))
 
     # ── Linear constraints ─────────────────────────────────────────────────────
 
@@ -1213,16 +1221,18 @@ class OptimizationProblem(Problem):
     def transform(self, x: npt.ArrayLike) -> np.ndarray:
         """Map independent values from physical to normalized coordinates."""
         x = np.asarray(x, dtype=float)
+        ts = self.transformed_space
         if x.ndim == 2:
-            return np.array([self._parameter_space.normalize(row) for row in x])
-        return self._parameter_space.normalize(x.ravel())
+            return np.array([ts.normalize(row) for row in x])
+        return ts.normalize(x)
 
     def untransform(self, x: npt.ArrayLike) -> np.ndarray:
         """Map independent values from normalized to physical coordinates."""
         x = np.asarray(x, dtype=float)
+        ts = self.transformed_space
         if x.ndim == 2:
-            return np.array([self._parameter_space.denormalize(row) for row in x])
-        return self._parameter_space.denormalize(x.ravel())
+            return np.array([ts.denormalize(row) for row in x])
+        return ts.denormalize(x)
 
     @property
     def A_transformed(self) -> np.ndarray:

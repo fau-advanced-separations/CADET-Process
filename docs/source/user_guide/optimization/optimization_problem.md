@@ -168,7 +168,7 @@ optimization_problem.add_linear_constraint(['var_1', 'var_2'], [1, -1], 0)
 optimization_problem.check_linear_constraints([5, 3])
 ```
 
-{meth}`~CADETProcess.optimization.OptimizationProblem.check_linear_constraints` is the one addition on top of `ParameterSpace`'s own methods: a boolean convenience wrapping `evaluate_linear_constraints`, with a `tol` argument.
+{meth}`~CADETProcess.optimization.OptimizationProblem.check_linear_constraints` is a boolean convenience on top of `evaluate_linear_constraints`, with a `tol` argument; it takes the optimizer's array, while `ParameterSpace` checks named assignments with `is_feasible`.
 
 (nonlinear_constraints_guide)=
 ## Nonlinear constraints

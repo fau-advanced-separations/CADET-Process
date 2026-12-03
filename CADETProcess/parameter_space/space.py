@@ -3,45 +3,27 @@ ParameterSpace: parameter semantics, feasibility, and case ownership.
 
 ``ParameterSpace`` owns the cases and parameters. Mappers are wired
 when parameters are added and stored internally; callers interact only with the
-high-level API. ``set_values`` resolves dependent parameters, validates values,
-and writes through the wired mappers.
+high-level API.
 
-Coordinate convention
----------------------
-**Independent-only is the canonical input format** at the ``OptimizationProblem``
-level: all ``evaluate_*`` and ``check_*`` methods there default to
-independent-only vectors (length ``n_variables``) and resolve dependent
-parameters internally.  Pass ``get_dependent_values=False`` when supplying a
-full parameter vector to skip dependency resolution.
+Named assignments
+-----------------
+Every method takes and returns named assignments, ``{"length": 0.5, "resin": "A"}``,
+in physical units; numeric arrays are an encoding owned by ``TransformedSpace``.
 
-At the ``ParameterSpace`` level the convention differs.  Read and inspection
-methods decorated with ``@resolves_dependencies`` accept a full parameter
-vector by default and expand an independent-only vector when called with
-``resolve_dependencies=True``.  This reflects the fact that bounds and linear
-constraints are evaluated on the full physical vector (``A @ x``).
+* ``resolve`` takes the independent parameters, computes the dependent ones and
+  rounds each value to its significant digits.  It writes nothing and checks
+  no bounds, so an out-of-bounds candidate stays measurable.
+* ``evaluate_bounds``, ``evaluate_linear_constraints``,
+  ``evaluate_linear_equality_constraints`` and ``is_feasible`` take the resolved
+  assignment returned by ``resolve``.
+* ``set_values`` takes the independent parameters, resolves them, validates every
+  value, and only then writes through the mappers.
 
-Write methods such as ``set_values`` accept **independent values only** as the
-source of truth.  Dependent parameters are always recomputed internally,
-validated as part of the resulting full vector, and then written through the
-wired mappers.  Caller-supplied dependent values are not accepted.
+An optimizer array enters through ``TransformedSpace``::
 
-Use ``get_dependent_values(x_independent)`` to explicitly expand an independent
-vector to the full physical vector for inspection or storage.
-
-Three callers, three spaces:
-
-* **User** — physical units, named parameters.
-* **Optimizer** — normalized independent variables in ``[0, 1]``; use
-  ``TransformedSpace``.
-* **Internal sampling/population** — independent variables for sampling and
-  optimization; full physical vectors may be materialized afterward for
-  validation, storage, or reporting.
-
-Normalization
--------------
-``normalize`` and ``denormalize`` are thin element-wise utilities. They apply
-each ``RangedParameter`` normalizer and always map between physical
-``ParameterSpace`` bounds and ``[0, 1]``.
+    ts = TransformedSpace(space)
+    full = space.resolve(ts.decode(ts.denormalize(x_norm)))
+    space.is_feasible(full)
 
 Constraints are expressed in physical units and are not automatically
 transformed. A linear physical constraint involving a variable with a nonlinear
@@ -52,11 +34,8 @@ when transformed constraint matrices are assembled by ``TransformedSpace``; see
 
 from __future__ import annotations
 
-import inspect
 import uuid
-import warnings
 from collections.abc import Callable, Mapping
-from functools import wraps
 from typing import Any, Optional
 
 import numpy as np
@@ -99,77 +78,6 @@ class ParameterSpace:
         )
         space.set_values({"length": 0.5})
     """
-
-    # ── Method decorators ─────────────────────────────────────────────────────
-
-    def denormalizes(func: Callable) -> Callable:  # type: ignore[misc]
-        """Adapter for methods that operate on physical coordinates.
-
-        The decorated method always receives *x* in physical units.  The
-        decorator adds a ``denormalize=True`` entry point that converts
-        normalized coordinates to physical before invoking the method, without
-        changing what the implementation sees or its contract.
-
-        Apply to methods that are part of the optimizer-facing interface but
-        implemented by ``ParameterSpace`` — i.e., methods that
-        ``TransformedSpace`` naturally delegates to with ``denormalize=True``.
-
-        The ``denormalize`` parameter is injected into the wrapped function's
-        ``__signature__`` so that ``help()`` and IDE introspection show it.
-        """
-
-        @wraps(func)
-        def denormalizes_wrapper(
-            self: Any, x: Any, *args: Any, denormalize: bool = False, **kwargs: Any
-        ) -> Any:
-            if denormalize:
-                x = self.denormalize(x)
-            return func(self, x, *args, **kwargs)
-
-        original = inspect.signature(func)
-        denormalize_param = inspect.Parameter(
-            "denormalize", inspect.Parameter.KEYWORD_ONLY, default=False, annotation=bool
-        )
-        new_params = list(original.parameters.values()) + [denormalize_param]
-        denormalizes_wrapper.__signature__ = original.replace(parameters=new_params)
-        return denormalizes_wrapper
-
-    def resolves_dependencies(func: Callable) -> Callable:  # type: ignore[misc]
-        """Adapter for methods that operate on a fully resolved parameter vector.
-
-        The decorated method always receives a full parameter vector of length
-        ``n_parameters`` (independent + dependent).  The decorator adds a
-        ``resolve_dependencies=True`` entry point that expands an independent-
-        only vector via ``self.get_dependent_values`` before invoking the
-        method, without changing what the implementation sees or its contract.
-
-        Hot paths that have already resolved dependencies pass the full vector
-        directly (``resolve_dependencies=False``, the default) to avoid
-        redundant resolution.
-
-        The ``resolve_dependencies`` parameter is injected into the wrapped
-        function's ``__signature__`` so that ``help()`` and IDE introspection
-        show it.
-        """
-
-        @wraps(func)
-        def resolves_dependencies_wrapper(
-            self: Any, x: Any, *args: Any, resolve_dependencies: bool = False, **kwargs: Any
-        ) -> Any:
-            if resolve_dependencies:
-                x = self.get_dependent_values(x)
-            return func(self, x, *args, **kwargs)
-
-        original = inspect.signature(func)
-        resolve_param = inspect.Parameter(
-            "resolve_dependencies",
-            inspect.Parameter.KEYWORD_ONLY,
-            default=False,
-            annotation=bool,
-        )
-        new_params = list(original.parameters.values()) + [resolve_param]
-        resolves_dependencies_wrapper.__signature__ = original.replace(parameters=new_params)
-        return resolves_dependencies_wrapper
 
     def __init__(self) -> None:
         self._cases: list[Any] = []
@@ -561,39 +469,6 @@ class ParameterSpace:
             return float(round_to_significant_digits(value, parameter.significant_digits))
         return value
 
-    def _resolve_all_values(self, x_independent: npt.ArrayLike) -> dict[str, Any]:
-        """Resolve an independent-value vector; vector adapter over ``resolve``.
-
-        Positions follow the registration order of the independent parameters.
-        """
-        x = np.asarray(x_independent, dtype=object).ravel()
-        if x.size != self.n_variables:
-            raise ValueError(
-                f"Expected {self.n_variables} independent values, got {x.size}."
-            )
-        return self.resolve(
-            {p.name: v for p, v in zip(self.independent_parameters, x)}
-        )
-
-    @denormalizes
-    def get_dependent_values(self, x_independent: npt.ArrayLike) -> np.ndarray:
-        """Expand independent parameter values to the full parameter vector.
-
-        Parameters
-        ----------
-        x_independent : array-like
-            Values for the ``n_variables`` independent parameters in physical units.
-            Pass ``denormalize=True`` to denormalize from normalized coordinates first.
-
-        Returns
-        -------
-        np.ndarray
-            Full parameter vector of length ``n_parameters``, in registration order
-            (independent parameters first, then dependent parameters resolved from them).
-        """
-        all_values = self._resolve_all_values(x_independent)
-        return np.array([all_values[p.name] for p in self._parameters], dtype=float)
-
     # ── Constraints ───────────────────────────────────────────────────────────
 
     def _validate_constraint_parameters(
@@ -644,7 +519,7 @@ class ParameterSpace:
         registration order).  Coefficients are placed at each referenced
         parameter's column index; no coordinate transform is applied.
 
-        Use ``A_independent`` / ``A_eq_independent`` to obtain the independent-
+        Use ``_A_independent`` / ``_A_eq_independent`` to obtain the independent-
         variable slice suitable for polytope samplers such as hopsy.
         """
         n = self.n_parameters
@@ -677,7 +552,7 @@ class ParameterSpace:
         return self._assemble_physical_matrices(self._linear_constraints)[1]
 
     @property
-    def A_independent(self) -> np.ndarray:
+    def _A_independent(self) -> np.ndarray:
         """Inequality constraint matrix, independent columns only, shape ``(m, n_variables)``."""
         return self.A[:, self._independent_indices]
 
@@ -692,7 +567,7 @@ class ParameterSpace:
         return self._assemble_physical_matrices(self._linear_equality_constraints)[1]
 
     @property
-    def A_eq_independent(self) -> np.ndarray:
+    def _A_eq_independent(self) -> np.ndarray:
         """Equality constraint matrix sliced to independent columns, shape ``(m, n_variables)``."""
         return self.A_eq[:, self._independent_indices]
 
@@ -889,137 +764,6 @@ class ParameterSpace:
             dtype=float,
         )
 
-    @resolves_dependencies
-    def check_bounds(
-        self,
-        x: npt.ArrayLike,
-        tol: float | npt.ArrayLike = 0.0,
-    ) -> bool:
-        """Return True when all parameters satisfy their bounds.
-
-        Parameters
-        ----------
-        x : array-like
-            Full parameter vector (length ``n_parameters``) in physical units.
-            Pass ``resolve_dependencies=True`` to expand an independent-only vector
-            (length ``n_variables``) first.
-        tol : float or array-like
-            Per-variable (or uniform) tolerance added to each bound.
-
-        Raises
-        ------
-        ValueError
-            If the length of *x* does not match ``n_parameters``.
-        """
-        vals = np.asarray(x, dtype=float).ravel()
-        n = self.n_parameters
-        if vals.size != n:
-            raise ValueError(f"Expected {n} values, got {vals.size}.")
-        tol_arr = np.broadcast_to(np.asarray(tol, dtype=float), n)
-        lbs = self.lower_bounds
-        ubs = self.upper_bounds
-        return bool(np.all(vals >= lbs - tol_arr) and np.all(vals <= ubs + tol_arr))
-
-    @resolves_dependencies
-    def validate_x(
-        self,
-        x: npt.ArrayLike,
-        tol: float = 0.0,
-        tol_eq: float = 1e-6,
-    ) -> bool | np.ndarray:
-        """Return True if *x* satisfies bounds and all linear constraints.
-
-        Parameters
-        ----------
-        x : array-like
-            Full parameter vector, shape ``(n_parameters,)`` for a single point or
-            ``(m, n_parameters)`` for a population.  Pass
-            ``resolve_dependencies=True`` to expand an independent-only 1-D vector
-            first (population input always requires the full vector).
-        tol : float
-            Tolerance applied to bounds and inequality constraints (inclusive).
-        tol_eq : float
-            Tolerance applied to equality constraints.
-
-        Returns
-        -------
-        bool or np.ndarray of bool
-            Scalar for a single point; 1-D boolean array for a population.
-        """
-        x_arr = np.asarray(x, dtype=float)
-        population = x_arr.ndim == 2
-        rows = x_arr if population else x_arr[np.newaxis, :]
-        A, b = self.A, self.b
-        Aeq, beq = self.A_eq, self.b_eq
-        results = []
-        for row in rows:
-            valid = True
-            if not self.check_bounds(row, tol=tol):
-                warnings.warn("x violates parameter bounds.")
-                valid = False
-            if A.shape[0] > 0 and not bool(np.all(A @ row <= b + tol)):
-                warnings.warn("x violates linear inequality constraints.")
-                valid = False
-            if Aeq.shape[0] > 0 and not bool(np.all(np.abs(Aeq @ row - beq) <= tol_eq)):
-                warnings.warn("x violates linear equality constraints.")
-                valid = False
-            results.append(valid)
-        if population:
-            return np.array(results)
-        return results[0]
-
-    # ── Normalization ─────────────────────────────────────────────────────────
-
-    def normalize(self, x: npt.ArrayLike) -> np.ndarray:
-        """Map independent values to [0, 1] using per-parameter normalizers.
-
-        ``ChoiceParameter``, integer parameters, and parameters with infinite
-        bounds are returned unchanged.  Bounds are not enforced here; this is a coordinate transform
-        utility, not a validation gate.  Constraints are *not* automatically
-        transformed; a linear constraint involving a parameter with a non-linear
-        normalizer becomes non-linear in the normalized space.  Full constraint
-        transformation is deferred to ``TransformedSpace`` (PARAMETERS.md step 3).
-        """
-        vals = np.asarray(x, dtype=float).ravel()
-        if vals.size != self.n_variables:
-            raise ValueError(
-                f"Expected {self.n_variables} values, got {vals.size}."
-            )
-        result = vals.copy()
-        for i, p in enumerate(self.independent_parameters):
-            if (
-                isinstance(p, RangedParameter)
-                and p.parameter_type is float
-                and np.isfinite(p.lb)
-                and np.isfinite(p.ub)
-            ):
-                result[i] = p.normalizer._normalize(float(vals[i]))
-        return result
-
-    def denormalize(self, x_norm: npt.ArrayLike) -> np.ndarray:
-        """Map normalized values back to the original parameter space.
-
-        Bounds are not enforced here; out-of-range normalized values are mapped
-        to their corresponding physical values without raising.  This allows
-        ``check_bounds(x, denormalize=True)`` to correctly return False for
-        values that are outside the normalized unit hypercube.
-        """
-        vals = np.asarray(x_norm, dtype=float).ravel()
-        if vals.size != self.n_variables:
-            raise ValueError(
-                f"Expected {self.n_variables} values, got {vals.size}."
-            )
-        result = vals.copy()
-        for i, p in enumerate(self.independent_parameters):
-            if (
-                isinstance(p, RangedParameter)
-                and p.parameter_type is float
-                and np.isfinite(p.lb)
-                and np.isfinite(p.ub)
-            ):
-                result[i] = p.normalizer._denormalize(float(vals[i]))
-        return result
-
     # ── Writing ───────────────────────────────────────────────────────────────
 
     def set_values(
@@ -1032,9 +776,10 @@ class ParameterSpace:
         """Resolve dependent parameters, validate, and write into the targets.
 
         Validates *all* parameters (including dependent) via their ``validate``
-        method, so out-of-bounds dependent values raise here even though they are
-        not caught by ``check_bounds``.  All values are validated before the
-        first write, so a rejected value leaves every target unchanged.
+        method, so an out-of-bounds dependent value raises here, although
+        ``resolve`` accepts it.  All values are validated before the first
+        write, so a rejected value leaves every target unchanged.  Linear
+        constraints are not checked; use ``is_feasible`` for that.
 
         Parameters
         ----------
@@ -1119,8 +864,8 @@ class ParameterSpace:
         """Write *value* directly for a single parameter by name.
 
         Validates the value but does not resolve dependencies.  Use
-        ``set_values`` to write an entire independent-variable vector with
-        full dependency resolution.
+        ``set_values`` to write a full independent assignment with dependency
+        resolution.
 
         Raises
         ------
