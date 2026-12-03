@@ -717,31 +717,164 @@ class ParameterSpace:
         """Equality constraint matrix sliced to independent columns, shape ``(m, n_variables)``."""
         return self.A_eq[:, self._independent_indices]
 
-    @resolves_dependencies
-    def evaluate_linear_constraints(self, x: npt.ArrayLike) -> np.ndarray:
-        """Return ``A @ x - b``; positive entries mean a constraint violation.
+    # ── Checks on resolved assignments ────────────────────────────────────────
+
+    def _check_resolved(self, assignment: Mapping[str, Any], method: str) -> None:
+        """Raise unless *assignment* names exactly the registered parameters."""
+        if not isinstance(assignment, Mapping):
+            raise TypeError(
+                f"{method} takes a named assignment (Mapping of parameter name to "
+                "value); numeric vectors are an encoding owned by TransformedSpace."
+            )
+        names = [p.name for p in self._parameters]
+        unknown = [n for n in assignment if n not in names]
+        if unknown:
+            raise ValueError(f"Unknown parameter names: {unknown!r}.")
+        missing = [n for n in names if n not in assignment]
+        if missing:
+            raise ValueError(
+                f"Assignment misses parameters {missing!r}; "
+                "pass space.resolve(assignment)."
+            )
+
+    @staticmethod
+    def _evaluate_constraints(
+        constraints: list[LinearConstraint] | list[LinearEqualityConstraint],
+        assignment: Mapping[str, Any],
+    ) -> np.ndarray:
+        """Return ``lhs . x - b`` per constraint, reading only constrained values."""
+        return np.array(
+            [
+                sum(
+                    coeff * float(assignment[p.name])
+                    for p, coeff in zip(c.parameters, c.lhs)
+                )
+                - c.b
+                for c in constraints
+            ],
+            dtype=float,
+        )
+
+    def evaluate_linear_constraints(self, assignment: Mapping[str, Any]) -> np.ndarray:
+        """Return ``A @ x - b`` per inequality constraint; positive means violated.
 
         Parameters
         ----------
-        x : array-like
-            Full parameter vector (length ``n_parameters``) in physical units.
-            Pass ``resolve_dependencies=True`` to expand an independent-only vector first.
-        """
-        x = np.asarray(x, dtype=float).ravel()
-        return self.A @ x - self.b
+        assignment : Mapping
+            Resolved assignment of all parameters, as returned by ``resolve``.
+            Only the constrained values are read, so categorical values may be
+            present.
 
-    @resolves_dependencies
-    def evaluate_linear_equality_constraints(self, x: npt.ArrayLike) -> np.ndarray:
-        """Return ``A_eq @ x - b_eq``; non-zero entries mean a constraint violation.
+        Raises
+        ------
+        TypeError
+            If *assignment* is not a Mapping.
+        ValueError
+            If *assignment* does not name exactly the registered parameters.
+        """
+        self._check_resolved(assignment, "evaluate_linear_constraints")
+        return self._evaluate_constraints(self._linear_constraints, assignment)
+
+    def evaluate_linear_equality_constraints(
+        self, assignment: Mapping[str, Any]
+    ) -> np.ndarray:
+        """Return ``A_eq @ x - b_eq`` per equality constraint; non-zero means violated.
 
         Parameters
         ----------
-        x : array-like
-            Full parameter vector (length ``n_parameters``) in physical units.
-            Pass ``resolve_dependencies=True`` to expand an independent-only vector first.
+        assignment : Mapping
+            Resolved assignment of all parameters, as returned by ``resolve``.
+
+        Raises
+        ------
+        TypeError
+            If *assignment* is not a Mapping.
+        ValueError
+            If *assignment* does not name exactly the registered parameters.
         """
-        x = np.asarray(x, dtype=float).ravel()
-        return self.A_eq @ x - self.b_eq
+        self._check_resolved(assignment, "evaluate_linear_equality_constraints")
+        return self._evaluate_constraints(self._linear_equality_constraints, assignment)
+
+    def evaluate_bounds(self, assignment: Mapping[str, Any]) -> np.ndarray:
+        """Return ``[lb - x, x - ub]`` over numeric parameters; positive means violated.
+
+        Entries follow the registration order of the ``RangedParameter``
+        instances, independent and dependent; categorical parameters have no
+        bounds and no entries.
+
+        Parameters
+        ----------
+        assignment : Mapping
+            Resolved assignment of all parameters, as returned by ``resolve``.
+            Values outside the bounds are accepted, so violations can be measured.
+
+        Raises
+        ------
+        TypeError
+            If *assignment* is not a Mapping.
+        ValueError
+            If *assignment* does not name exactly the registered parameters.
+        """
+        self._check_resolved(assignment, "evaluate_bounds")
+        numeric = [p for p in self._parameters if isinstance(p, RangedParameter)]
+        x = np.array([float(assignment[p.name]) for p in numeric], dtype=float)
+        lb = np.array([p.lb for p in numeric], dtype=float)
+        ub = np.array([p.ub for p in numeric], dtype=float)
+        return np.concatenate([lb - x, x - ub])
+
+    @staticmethod
+    def _in_domain(parameter: ParameterBase, value: Any) -> bool:
+        """Return whether *value* has a valid type or choice, ignoring bounds."""
+        if isinstance(parameter, ChoiceParameter):
+            return value in parameter.valid_values
+        try:
+            parameter.validate(value)
+        except TypeError:
+            return False
+        except ValueError:
+            # A RangedParameter raises ValueError only for its bounds, which
+            # is_feasible checks separately with a tolerance.
+            return isinstance(parameter, RangedParameter)
+        return True
+
+    def is_feasible(
+        self,
+        assignment: Mapping[str, Any],
+        tol: float = 0.0,
+        tol_eq: float = 1e-6,
+    ) -> bool:
+        """Return whether a resolved assignment is valid and satisfies all constraints.
+
+        Checks parameter domains (integer values, categorical choices), bounds,
+        linear inequality and linear equality constraints.  Nonlinear constraints
+        are evaluation outputs and not part of the parameter space.
+
+        Parameters
+        ----------
+        assignment : Mapping
+            Resolved assignment of all parameters, as returned by ``resolve``.
+        tol : float
+            Tolerance on bounds and inequality constraints (inclusive).
+        tol_eq : float
+            Tolerance on equality constraints.
+
+        Raises
+        ------
+        TypeError
+            If *assignment* is not a Mapping.
+        ValueError
+            If *assignment* does not name exactly the registered parameters.
+        """
+        self._check_resolved(assignment, "is_feasible")
+        if not all(self._in_domain(p, assignment[p.name]) for p in self._parameters):
+            return False
+        return bool(
+            np.all(self.evaluate_bounds(assignment) <= tol)
+            and np.all(self.evaluate_linear_constraints(assignment) <= tol)
+            and np.all(
+                np.abs(self.evaluate_linear_equality_constraints(assignment)) <= tol_eq
+            )
+        )
 
     # ── Bounds ────────────────────────────────────────────────────────────────
 
@@ -807,19 +940,6 @@ class ParameterSpace:
         lbs = self.lower_bounds
         ubs = self.upper_bounds
         return bool(np.all(vals >= lbs - tol_arr) and np.all(vals <= ubs + tol_arr))
-
-    @resolves_dependencies
-    def evaluate_bounds(self, x: npt.ArrayLike) -> np.ndarray:
-        """Return ``[lb - x, x - ub]`` over all parameters; positive = bound violation.
-
-        Parameters
-        ----------
-        x : array-like
-            Full parameter vector (length ``n_parameters``) in physical units.
-            Pass ``resolve_dependencies=True`` to expand an independent-only vector first.
-        """
-        x = np.asarray(x, dtype=float).ravel()
-        return np.concatenate([self.lower_bounds - x, x - self.upper_bounds])
 
     @resolves_dependencies
     def validate_x(

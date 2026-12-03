@@ -105,10 +105,15 @@ The combined coefficient matrix is available as {attr}`~CADETProcess.parameter_s
 flow.A, flow.b
 ```
 
-{meth}`~CADETProcess.parameter_space.ParameterSpace.evaluate_linear_constraints` returns `A @ x - b`; a positive entry means the constraint is violated by that amount.
+{meth}`~CADETProcess.parameter_space.ParameterSpace.evaluate_linear_constraints` takes a resolved assignment, as returned by {meth}`~CADETProcess.parameter_space.ParameterSpace.resolve`, and returns `A @ x - b`; a positive entry means the constraint is violated by that amount.
+{meth}`~CADETProcess.parameter_space.ParameterSpace.is_feasible` combines this with the bounds and parameter domains into one boolean.
 
 ```{code-cell} ipython3
-flow.evaluate_linear_constraints([5, 3])
+point = flow.resolve({"q_load": 5, "q_elute": 3})
+residual = flow.evaluate_linear_constraints(point)
+assert residual[0] == 2
+assert not flow.is_feasible(point)
+residual
 ```
 
 ## Normalization
