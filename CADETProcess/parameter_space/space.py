@@ -543,7 +543,12 @@ class ParameterSpace:
 
     @property
     def A(self) -> np.ndarray:
-        """Linear inequality constraint matrix, shape ``(m, n_parameters)``."""
+        """Linear inequality constraint matrix, shape ``(m, n_parameters)``.
+
+        Columns follow ``parameters`` (registration order, independent and
+        dependent); a categorical parameter has a zero column.  This is domain
+        information, not the numeric layout of ``TransformedSpace``.
+        """
         return self._assemble_physical_matrices(self._linear_constraints)[0]
 
     @property
@@ -558,7 +563,12 @@ class ParameterSpace:
 
     @property
     def A_eq(self) -> np.ndarray:
-        """Linear equality constraint matrix, shape ``(m, n_parameters)``."""
+        """Linear equality constraint matrix, shape ``(m, n_parameters)``.
+
+        Columns follow ``parameters`` (registration order, independent and
+        dependent); a categorical parameter has a zero column.  This is domain
+        information, not the numeric layout of ``TransformedSpace``.
+        """
         return self._assemble_physical_matrices(self._linear_equality_constraints)[0]
 
     @property
@@ -734,7 +744,12 @@ class ParameterSpace:
 
     @property
     def lower_bounds(self) -> np.ndarray:
-        """Lower bounds for all parameters (independent + dependent); ``-inf`` when unbounded."""
+        """Lower bounds for all parameters; ``-inf`` when unbounded.
+
+        Entries follow ``parameters`` (registration order, independent and
+        dependent); a categorical parameter has an infinite bound.  This is
+        domain information, not the numeric layout of ``TransformedSpace``.
+        """
         return np.array(
             [getattr(p, "lb", -np.inf) for p in self._parameters],
             dtype=float,
@@ -742,7 +757,12 @@ class ParameterSpace:
 
     @property
     def upper_bounds(self) -> np.ndarray:
-        """Upper bounds for all parameters (independent + dependent); ``+inf`` when unbounded."""
+        """Upper bounds for all parameters; ``+inf`` when unbounded.
+
+        Entries follow ``parameters`` (registration order, independent and
+        dependent); a categorical parameter has an infinite bound.  This is
+        domain information, not the numeric layout of ``TransformedSpace``.
+        """
         return np.array(
             [getattr(p, "ub", np.inf) for p in self._parameters],
             dtype=float,
@@ -750,7 +770,11 @@ class ParameterSpace:
 
     @property
     def lower_bounds_independent(self) -> np.ndarray:
-        """Lower bounds for independent variables only; ``-inf`` when unbounded."""
+        """Lower bounds for independent parameters only; ``-inf`` when unbounded.
+
+        Entries follow ``independent_parameters``, categorical ones included
+        with an infinite bound; not the numeric layout of ``TransformedSpace``.
+        """
         return np.array(
             [getattr(p, "lb", -np.inf) for p in self.independent_parameters],
             dtype=float,
@@ -758,7 +782,11 @@ class ParameterSpace:
 
     @property
     def upper_bounds_independent(self) -> np.ndarray:
-        """Upper bounds for independent variables only; ``+inf`` when unbounded."""
+        """Upper bounds for independent parameters only; ``+inf`` when unbounded.
+
+        Entries follow ``independent_parameters``, categorical ones included
+        with an infinite bound; not the numeric layout of ``TransformedSpace``.
+        """
         return np.array(
             [getattr(p, "ub", np.inf) for p in self.independent_parameters],
             dtype=float,
