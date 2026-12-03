@@ -58,8 +58,8 @@ class NormalizerBase(ABC):
         allow_extended_input: Optional[bool] = False,
         allow_extended_output: Optional[bool] = False,
     ) -> None:
-        self.lb_input = lb_input
-        self.ub_input = ub_input
+        self._lb_input = lb_input
+        self._ub_input = ub_input
         self.allow_extended_input = allow_extended_input
         self.allow_extended_output = allow_extended_output
 
@@ -74,18 +74,10 @@ class NormalizerBase(ABC):
         """Lower bounds of the input parameter space."""
         return self._lb_input
 
-    @lb_input.setter
-    def lb_input(self, lb_input: float | np.ndarray) -> None:
-        self._lb_input = lb_input
-
     @property
     def ub_input(self) -> float | np.ndarray:
         """Upper bounds of the input parameter space."""
         return self._ub_input
-
-    @ub_input.setter
-    def ub_input(self, ub_input: float | np.ndarray) -> None:
-        self._ub_input = ub_input
 
     @property
     @abstractmethod
