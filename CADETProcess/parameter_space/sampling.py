@@ -263,7 +263,7 @@ class HopsySampler(SamplerBase):
             _LogSpaceModel(log_indices, lb_num, scale) if log_indices else None
         )
 
-        A = space.A_independent[independent_rows][:, numeric_idx]
+        A = space._A_independent[independent_rows][:, numeric_idx]
         problem = hopsy.Problem(
             A * scale,
             space.b[independent_rows] - A @ lb_num,
@@ -273,7 +273,7 @@ class HopsySampler(SamplerBase):
             problem, np.zeros_like(lb_num), ub_unit, simplify=False
         )
         if space._linear_equality_constraints:
-            A_eq = space.A_eq_independent[:, numeric_idx]
+            A_eq = space._A_eq_independent[:, numeric_idx]
             problem = hopsy.add_equality_constraints(
                 problem, A_eq * scale, space.b_eq - A_eq @ lb_num
             )
@@ -435,7 +435,7 @@ def chebyshev_center(space: ParameterSpace) -> dict[str, float | int]:
             "against the full constraints."
         )
 
-    problem = hopsy.Problem(space.A_independent[keep], space.b[keep])
+    problem = hopsy.Problem(space._A_independent[keep], space.b[keep])
     problem = hopsy.add_box_constraints(
         problem,
         space.lower_bounds_independent,
@@ -444,7 +444,7 @@ def chebyshev_center(space: ParameterSpace) -> dict[str, float | int]:
     )
     if space._linear_equality_constraints:
         problem = hopsy.add_equality_constraints(
-            problem, space.A_eq_independent, space.b_eq
+            problem, space._A_eq_independent, space.b_eq
         )
     center = hopsy.compute_chebyshev_center(problem, original_space=True)
     if Version(hopsy.__version__.strip('"')) < Version("1.7.0b"):

@@ -81,9 +81,9 @@ def test_A_includes_derived_parameter_column(column):
     space.add_dependency(b, [a], transform=lambda x: x * 2)
     space.add_linear_constraint(LinearConstraint([a, b], lhs=[1.0, 1.0], b=8.0))
     assert space.A.shape == (1, 2)         # both params
-    assert space.A_independent.shape == (1, 1)  # only 'a'
+    assert space._A_independent.shape == (1, 1)  # only 'a'
     np.testing.assert_allclose(space.A, [[1.0, 1.0]])
-    np.testing.assert_allclose(space.A_independent, [[1.0]])
+    np.testing.assert_allclose(space._A_independent, [[1.0]])
 
 
 # ── sample: assignments ───────────────────────────────────────────────────────

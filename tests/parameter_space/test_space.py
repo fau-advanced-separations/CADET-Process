@@ -255,18 +255,12 @@ def test_lower_upper_bounds(space_with_column):
     ([1.1], {}, False),
     ([1.05], {"tol": 0.1}, True),
 ], ids=["within", "below", "above", "within_tolerance"])
-def test_check_bounds(space_with_column, x, kwargs, expected):
+def test_is_feasible_bounds(space_with_column, x, kwargs, expected):
     space_with_column.add_parameter(RangedParameter("a", float, lb=0.0, ub=1.0))
-    assert space_with_column.check_bounds(x, **kwargs) is expected
+    assert space_with_column.is_feasible({"a": x[0]}, **kwargs) is expected
 
 
-def test_check_bounds_wrong_length_raises(space_with_column):
-    space_with_column.add_parameter(RangedParameter("a", float, lb=0.0, ub=1.0))
-    with pytest.raises(ValueError, match="Expected 1"):
-        space_with_column.check_bounds([0.5, 0.5])
-
-
-def test_check_bounds_normalized(space_with_column):
+def test_is_feasible_after_denormalize(space_with_column):
     space_with_column.add_parameter(
         RangedParameter("a", float, lb=0.0, ub=10.0, normalization="linear")
     )
@@ -275,36 +269,6 @@ def test_check_bounds_normalized(space_with_column):
     assert space_with_column.is_feasible(ts.resolve(ts.denormalize([0.5])))
     # 1.5 normalized → 15.0 physical, which is outside [0, 10]
     assert not space_with_column.is_feasible(ts.resolve(ts.denormalize([1.5])))
-
-
-# ── normalization ─────────────────────────────────────────────────────────────
-
-
-def test_normalize_denormalize_roundtrip(space_with_column):
-    space_with_column.add_parameter(
-        RangedParameter("a", float, lb=0.0, ub=10.0, normalization="linear")
-    )
-    x = np.array([3.0])
-    np.testing.assert_allclose(space_with_column.denormalize(space_with_column.normalize(x)), x)
-
-
-def test_normalize_choice_parameter_unchanged(column):
-    space = ParameterSpace()
-    space.add_case(column)
-    space.add_parameter(ChoiceParameter("mode", ["a", "b"]))
-    x = np.array([0.0])
-    np.testing.assert_array_equal(space.normalize(x), x)
-
-
-def test_normalize_integer_parameter_unchanged(column):
-    space = ParameterSpace()
-    space.add_case(column)
-    space.add_parameter(
-        RangedParameter("n", int, lb=1, ub=100, normalization="linear")
-    )
-    x = np.array([50.0])
-    np.testing.assert_array_equal(space.normalize(x), x)
-    np.testing.assert_array_equal(space.denormalize(x), x)
 
 
 # ── set_values ────────────────────────────────────────────────────────────────
@@ -325,7 +289,7 @@ def test_set_values_normalized_path_composes_through_decode(space_with_column, c
     )
     ts = TransformedSpace(space_with_column)
     # 0.5 normalized → 2.0 physical
-    space_with_column.set_values(ts.decode(space_with_column.denormalize([0.5])))
+    space_with_column.set_values(ts.decode(ts.denormalize([0.5])))
     assert column.length == pytest.approx(2.0)
 
 
@@ -747,7 +711,7 @@ def test_is_feasible_rejects_vector(mixed_space):
         mixed_space.is_feasible([0.5, 0.3, 3, "B"])
 
 
-# ── get_dependent_values ──────────────────────────────────────────────────────
+# ── shared fixtures ──────────────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -762,42 +726,6 @@ def space_with_dependent(column):
     return space
 
 
-def test_get_dependent_values_shape(space_with_dependent):
-    x_full = space_with_dependent.get_dependent_values([4.0])
-    assert x_full.shape == (2,)
-
-
-def test_get_dependent_values_resolves_correctly(space_with_dependent):
-    x_full = space_with_dependent.get_dependent_values([4.0])
-    np.testing.assert_allclose(x_full, [4.0, 2.0])
-
-
-def test_get_dependent_values_wrong_length_raises(space_with_dependent):
-    with pytest.raises(ValueError):
-        space_with_dependent.get_dependent_values([1.0, 2.0])
-
-
-# ── check_bounds with resolve_dependencies ────────────────────────────────────
-
-
-def test_check_bounds_resolve_dependencies(space_with_dependent):
-    # Independent x=4.0 → b=2.0; both within bounds
-    assert space_with_dependent.check_bounds([4.0], resolve_dependencies=True) is True
-
-
-def test_check_bounds_resolve_dependencies_large_independent_feasible(space_with_dependent):
-    # x=8.0 → b=4.0, within [0,5]; a=8.0 within [0,10]: still valid
-    assert space_with_dependent.check_bounds([8.0], resolve_dependencies=True) is True
-
-
-def test_check_bounds_full_vector_directly(space_with_dependent):
-    assert space_with_dependent.check_bounds([4.0, 2.0]) is True
-    assert space_with_dependent.check_bounds([4.0, 6.0]) is False  # b > 5.0
-
-
-# ── validate_x ───────────────────────────────────────────────────────────────
-
-
 @pytest.fixture
 def space_two_vars(column):
     space = ParameterSpace()
@@ -807,48 +735,3 @@ def space_two_vars(column):
     space.add_parameter(a)
     space.add_parameter(b)
     return space, a, b
-
-
-def test_validate_x_valid(space_two_vars):
-    space, _, _ = space_two_vars
-    assert space.validate_x([0.5, 0.5]) is True
-
-
-def test_validate_x_bounds_violation_warns_and_returns_false(space_two_vars):
-    space, _, _ = space_two_vars
-    with pytest.warns(UserWarning, match="bounds"):
-        result = space.validate_x([1.5, 0.5])
-    assert result is False
-
-
-def test_validate_x_linear_inequality_violation(space_two_vars):
-    space, a, b = space_two_vars
-    space.add_linear_constraint(LinearConstraint([a, b], lhs=[1.0, 1.0], b=1.0))
-    with pytest.warns(UserWarning, match="inequality"):
-        result = space.validate_x([0.6, 0.6])
-    assert result is False
-
-
-def test_validate_x_linear_equality_violation(space_two_vars):
-    space, a, b = space_two_vars
-    space.add_linear_equality_constraint(
-        LinearEqualityConstraint([a, b], lhs=[1.0, 1.0], b=1.0)
-    )
-    with pytest.warns(UserWarning, match="equality"):
-        result = space.validate_x([0.3, 0.5])
-    assert result is False
-
-
-def test_validate_x_population_returns_bool_array(space_two_vars):
-    space, _, _ = space_two_vars
-    x = np.array([[0.5, 0.5], [1.5, 0.5]])
-    with pytest.warns(UserWarning):
-        result = space.validate_x(x)
-    assert result.dtype == bool
-    assert result[0] is np.bool_(True)
-    assert result[1] is np.bool_(False)
-
-
-def test_validate_x_resolve_dependencies(space_with_dependent):
-    # Independent x=4.0 → b=2.0; both within bounds: valid
-    assert space_with_dependent.validate_x([4.0], resolve_dependencies=True) is True
