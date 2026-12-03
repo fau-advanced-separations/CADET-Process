@@ -82,8 +82,8 @@ def test_bounds_two_params(column):
 
 
 def _write_normalized(space, x_norm):
-    ts = space.transformed_space
-    space.set_values(ts.decode(space.denormalize(x_norm)))
+    ts = TransformedSpace(space)
+    space.set_values(ts.decode(ts.denormalize(x_norm)))
 
 
 def test_normalized_write_denormalizes(column):
@@ -109,22 +109,53 @@ def test_transformed_space_has_no_write_method(column):
     assert not hasattr(ts, "set_values")
 
 
-# ── check_bounds ──────────────────────────────────────────────────────────────
+# ── normalize / denormalize / resolve ─────────────────────────────────────────
 
 
-def test_check_bounds_within(column):
+def test_normalize_roundtrip(column):
     ts = TransformedSpace(_linear_space(column))
-    assert ts.check_bounds([0.5]) is True
+    np.testing.assert_allclose(ts.normalize([5.0]), [0.5])
+    np.testing.assert_allclose(ts.denormalize([0.5]), [5.0])
 
 
-def test_check_bounds_below(column):
+@pytest.mark.parametrize("x_norm, inside", [(0.5, True), (-0.1, False), (1.1, False)])
+def test_out_of_bounds_candidate_is_measured_not_rejected(column, x_norm, inside):
+    # An optimizer step beyond the bounds denormalizes and resolves; the
+    # violation is reported by the parameter space instead of raising.
+    space = _linear_space(column)
+    ts = TransformedSpace(space)
+    full = ts.resolve(ts.denormalize([x_norm]))
+    assert full["length"] == pytest.approx(10.0 * x_norm)
+    assert space.is_feasible(full) is inside
+
+
+def test_numeric_layout_skips_categorical_and_dependent(column):
+    space = ParameterSpace()
+    space.add_case(column)
+    length = RangedParameter("length", float, lb=0.0, ub=10.0, normalization="linear")
+    volume = RangedParameter("volume", float, lb=0.0, ub=10.0)
+    n = RangedParameter("n", int, lb=1, ub=5)
+    resin = ChoiceParameter("resin", ["A", "B"])
+    for p in (length, volume, n, resin):
+        space.add_parameter(p)
+    space.add_dependency(volume, [length], transform=lambda x: 0.5 * x)
+    space.add_linear_constraint(LinearConstraint([length, n], lhs=[1.0, 1.0], b=8.0))
+    ts = TransformedSpace(space)
+
+    np.testing.assert_allclose(ts.lower_bounds, [0.0, 1.0])
+    np.testing.assert_allclose(ts.upper_bounds, [1.0, 5.0])
+    assert ts.n_variables == 2
+    assert ts.A.shape == (1, ts.n_variables)
+    np.testing.assert_allclose(ts.normalize([5.0, 3]), [0.5, 3])
+    assert ts.resolve([5.0, 3], categorical_values={"resin": "B"}) == {
+        "length": 5.0, "volume": 2.5, "n": 3, "resin": "B",
+    }
+
+
+def test_transformed_space_has_no_checks(column):
     ts = TransformedSpace(_linear_space(column))
-    assert ts.check_bounds([-0.1]) is False
-
-
-def test_check_bounds_above(column):
-    ts = TransformedSpace(_linear_space(column))
-    assert ts.check_bounds([1.1]) is False
+    for name in ("check_bounds", "validate_x", "get_dependent_values"):
+        assert not hasattr(ts, name)
 
 
 # ── no constraints → empty matrices ──────────────────────────────────────────

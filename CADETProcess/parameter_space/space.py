@@ -57,10 +57,7 @@ import uuid
 import warnings
 from collections.abc import Callable, Mapping
 from functools import wraps
-from typing import TYPE_CHECKING, Any, Optional
-
-if TYPE_CHECKING:
-    from CADETProcess.parameter_space.transformed_space import TransformedSpace
+from typing import Any, Optional
 
 import numpy as np
 import numpy.typing as npt
@@ -182,20 +179,6 @@ class ParameterSpace:
         self._linear_constraints: list[LinearConstraint] = []
         self._linear_equality_constraints: list[LinearEqualityConstraint] = []
         self._dependencies: list[ParameterDependency] = []
-        self._transformed_space_cache: Any = None
-
-    @property
-    def transformed_space(self) -> "TransformedSpace":
-        """Normalized optimizer view of this space.
-
-        Lazily constructed and cached; invalidated whenever parameters,
-        dependencies, or constraints are added.
-        """
-        from CADETProcess.parameter_space.transformed_space import TransformedSpace
-
-        if self._transformed_space_cache is None:
-            self._transformed_space_cache = TransformedSpace(self)
-        return self._transformed_space_cache
 
     # ── Cases ─────────────────────────────────────────────────────────────────
 
@@ -310,7 +293,6 @@ class ParameterSpace:
         self._parameters.append(parameter)
         if mapper is not None:
             self._mappers[parameter.name] = mapper
-        self._transformed_space_cache = None
 
     def add_parameter_with_callable(
         self,
@@ -423,7 +405,6 @@ class ParameterSpace:
         dependencies = [*self._dependencies, dependency]
         self._check_no_cycles(dependencies)
         self._dependencies = dependencies
-        self._transformed_space_cache = None
 
     @staticmethod
     def _check_no_cycles(dependencies: list[ParameterDependency]) -> None:
@@ -527,7 +508,7 @@ class ParameterSpace:
                 "resolve takes a named assignment (Mapping of parameter name to "
                 "value); numeric vectors are an encoding owned by "
                 "TransformedSpace — decode first: "
-                "space.resolve(space.transformed_space.decode(x))."
+                "space.resolve(TransformedSpace(space).decode(x))."
             )
         independent = self.independent_parameters
         independent_names = {p.name for p in independent}
@@ -635,7 +616,6 @@ class ParameterSpace:
         """Register a linear inequality constraint on independent parameters."""
         self._validate_constraint_parameters(constraint)
         self._linear_constraints.append(constraint)
-        self._transformed_space_cache = None
 
     def add_linear_equality_constraint(
         self, constraint: LinearEqualityConstraint
@@ -643,7 +623,6 @@ class ParameterSpace:
         """Register a linear equality constraint on independent parameters."""
         self._validate_constraint_parameters(constraint)
         self._linear_equality_constraints.append(constraint)
-        self._transformed_space_cache = None
 
     @property
     def linear_constraints(self) -> list[LinearConstraint]:
@@ -1063,7 +1042,7 @@ class ParameterSpace:
             Values for the independent parameters by name, in physical units.
             Order-insensitive.  Numeric vectors are an encoding owned by
             ``TransformedSpace``; decode first:
-            ``space.set_values(space.transformed_space.decode(x))``.
+            ``space.set_values(TransformedSpace(space).decode(x))``.
         validate_bounds : bool
             When True, check that the resolved values satisfy parameter bounds
             before writing.
@@ -1097,7 +1076,7 @@ class ParameterSpace:
                 "set_values takes a named assignment (Mapping of parameter name "
                 "to value); numeric vectors are an encoding owned by "
                 "TransformedSpace — decode first: "
-                "space.set_values(space.transformed_space.decode(x))."
+                "space.set_values(TransformedSpace(space).decode(x))."
             )
         all_values = self.resolve(assignment)
         if validate_bounds:
