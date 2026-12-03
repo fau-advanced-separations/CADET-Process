@@ -2367,3 +2367,8 @@ def test_same_named_evaluation_objects_stay_distinct_in_metric_coordinates():
     # Canonical order is registration order, whatever the declaration order.
     assert metric.coords["case"][0] is first
     assert metric.coords["case"][1] is second
+
+
+def test_show_evaluation_progress_reaches_pipeline():
+    op = OptimizationProblem("progress", use_diskcache=False, show_evaluation_progress=True)
+    assert op._backend.show_progress
