@@ -247,6 +247,30 @@ def test_evaluate_reduces_per_case_results_case_major(two_object_setup):
     np.testing.assert_allclose(results["v"], [[1.0, 10.0], [2.0, 20.0]])
 
 
+def test_evaluate_reduces_per_case_results_case_minor(two_object_setup):
+    """Per-case results land along the case axis wherever it is declared."""
+    m1, m2, parameter_space, pipeline = two_object_setup
+    pipeline.add_evaluator(
+        lambda m: [m.value, m.value * 10, m.value * 100], output_name="v"
+    )
+
+    metric_space = MetricSpace()
+    metric_space.add_objective(
+        Metric(
+            "v",
+            coords={"entry": ["a", "b", "c"], "case": [m1, m2]},
+        )
+    )
+    problem = Problem(parameter_space, metric_space, backend=pipeline)
+
+    results = problem.evaluate({})
+
+    assert results["v"].shape == (3, 2)
+    np.testing.assert_allclose(
+        results["v"], [[1.0, 2.0], [10.0, 20.0], [100.0, 200.0]]
+    )
+
+
 def test_evaluate_selects_declared_case_subset(two_object_setup):
     m1, m2, parameter_space, pipeline = two_object_setup
     pipeline.add_evaluator(lambda m: m.value, output_name="v")

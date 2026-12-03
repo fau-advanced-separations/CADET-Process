@@ -345,10 +345,13 @@ class Problem:
         selected = [values[i] for i in positions]
         if any(isinstance(v, EvaluationFailure) for v in selected):
             return selected
-        flat = np.concatenate([
-            np.atleast_1d(np.asarray(v, dtype=float)) for v in selected
-        ])
-        return metric.validate(flat.reshape(metric.shape))
+        case_axis = list(metric.coords).index("case")
+        case_shape = metric.shape[:case_axis] + metric.shape[case_axis + 1:]
+        stacked = np.stack(
+            [np.asarray(v, dtype=float).reshape(case_shape) for v in selected],
+            axis=case_axis,
+        )
+        return metric.validate(stacked)
 
     def __str__(self) -> str:
         """Return the problem name, falling back to the class name."""
