@@ -232,12 +232,20 @@ class RangedParameter(ParameterBase):
         return self.parameter_type(value)
 
     def normalize(self, value: float) -> float:
-        """Map *value* from ``[lb, ub]`` to the normalized space."""
-        return self.normalizer.normalize(value)
+        """Map *value* from physical units to the normalized coordinate.
+
+        Values outside ``[lb, ub]`` are extrapolated, not rejected: an optimizer
+        candidate may leave the bounds, and its violation is measured by
+        ``ParameterSpace.evaluate_bounds``.  Use ``validate`` to check the bounds.
+        """
+        return self.normalizer._normalize(value)
 
     def denormalize(self, value: float) -> float:
-        """Map *value* from the normalized space back to ``[lb, ub]``."""
-        return self.normalizer.denormalize(value)
+        """Map *value* from the normalized coordinate back to physical units.
+
+        Values outside the normalized bounds are extrapolated, not rejected.
+        """
+        return self.normalizer._denormalize(value)
 
     def __repr__(self) -> str:
         """Return a readable representation."""

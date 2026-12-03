@@ -119,6 +119,23 @@ def test_int_bound_update_requires_whole_number(int_param):
     assert int_param.ub == 10
 
 
+@pytest.mark.parametrize(
+    "norm, lb, ub, value, expected",
+    [
+        ("linear", 0.0, 10.0, 11.0, 1.1),
+        ("linear", 0.0, 10.0, -1.0, -0.1),
+        ("log", 1.0, 100.0, 1000.0, 1.5),
+        ("auto", 1.0, 10.0, 11.0, 10 / 9),
+    ],
+)
+def test_normalize_outside_bounds_extrapolates(norm, lb, ub, value, expected):
+    # Optimizer candidates can leave the bounds; normalization only converts
+    # coordinates, and the violation is measured by ParameterSpace.evaluate_bounds.
+    p = RangedParameter(name="p", parameter_type=float, lb=lb, ub=ub, normalization=norm)
+    assert p.normalize(value) == pytest.approx(expected, rel=1e-5)
+    assert p.denormalize(expected) == pytest.approx(value, rel=1e-5)
+
+
 def test_normalization_requires_finite_bounds():
     with pytest.raises(ValueError, match="finite bounds"):
         RangedParameter(name="p", lb=0.0, ub=float("inf"), normalization="linear")
