@@ -58,7 +58,7 @@ This can for example be done using [conda](https://github.com/conda-forge/minifo
 conda install -c conda-forge cadet
 ```
 
-For more information, see the [CADET Documentation](https://cadet.github.io/master/getting_started/installation.html).
+For more information, see the [CADET installation guide](https://cadet-web.de/getting-started/installation/).
 
 ## Free software
 
