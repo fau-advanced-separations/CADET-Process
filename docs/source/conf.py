@@ -62,7 +62,7 @@ intersphinx_mapping = {
     "numpy": ("https://numpy.org/doc/stable/", None),
     "matplotlib": ("https://matplotlib.org/stable", None),
     "scipy": ("https://docs.scipy.org/doc/scipy/reference", None),
-    "cadet": ("https://cadet.github.io/master/", None),
+    "cadet": ("https://cadet.github.io/core/master/", None),
 }
 
 ## To do
