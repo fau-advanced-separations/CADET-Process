@@ -288,16 +288,13 @@ class AutoNormalizer(NormalizerBase):
     """
 
     def __init__(self, *args: Any, threshold: int = 100, **kwargs: Any) -> None:
-        self.linear = LinearNormalizer()
-        self.log = LogNormalizer()
-
         super().__init__(*args, **kwargs)
         self.threshold = threshold
 
-        self.linear.allow_extended_input = self.allow_extended_input
-        self.linear.allow_extended_output = self.allow_extended_output
-        self.log.allow_extended_input = self.allow_extended_input
-        self.log.allow_extended_output = self.allow_extended_output
+        # Only the private _normalize/_denormalize of the sub-normalizers are
+        # called, so they need the bounds but not the allow_extended_* flags.
+        self.linear = LinearNormalizer(self.lb_input, self.ub_input)
+        self.log = LogNormalizer(self.lb_input, self.ub_input)
 
     @property
     def is_linear(self) -> bool:
@@ -325,30 +322,6 @@ class AutoNormalizer(NormalizerBase):
     def ub(self) -> float:
         """Upper bound of output space (1)."""
         return 1.0
-
-    @property
-    def lb_input(self) -> float | np.ndarray:
-        """Lower bounds of the input parameter space."""
-        return self._lb_input
-
-    @lb_input.setter
-    def lb_input(self, lb_input: float | np.ndarray) -> None:
-        """Set lower bounds and propagate to sub-normalizers."""
-        self.linear.lb_input = lb_input
-        self.log.lb_input = lb_input
-        self._lb_input = lb_input
-
-    @property
-    def ub_input(self) -> float | np.ndarray:
-        """Upper bounds of the input parameter space."""
-        return self._ub_input
-
-    @ub_input.setter
-    def ub_input(self, ub_input: float | np.ndarray) -> None:
-        """Set upper bounds and propagate to sub-normalizers."""
-        self.linear.ub_input = ub_input
-        self.log.ub_input = ub_input
-        self._ub_input = ub_input
 
     def _normalize(self, x: float | np.ndarray) -> float | np.ndarray:
         return self.log._normalize(x) if self.use_log else self.linear._normalize(x)
