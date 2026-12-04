@@ -87,6 +87,21 @@ def test_auto_normalizer_selects_method(lb, ub, threshold, expect_linear):
     assert norm.use_log != expect_linear
 
 
+@pytest.mark.parametrize(
+    "lb, ub, xs",
+    [
+        (2.0, 8.0, [2.0, 5.0, 8.0]),  # ratio below threshold: linear
+        (1.0, 1000.0, [1.0, 10.0, 1000.0]),  # ratio above threshold: log
+    ],
+)
+def test_auto_normalizer_roundtrip(lb, ub, xs):
+    norm = AutoNormalizer(lb, ub)
+    for x in xs:
+        y = norm.normalize(x)
+        assert 0.0 <= y <= 1.0
+        assert np.isclose(norm.denormalize(y), x)
+
+
 def test_linear_normalizer_roundtrip():
     norm = LinearNormalizer(2.0, 8.0)
     for x in [2.0, 4.0, 6.0, 8.0]:
