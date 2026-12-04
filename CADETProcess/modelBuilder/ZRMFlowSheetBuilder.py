@@ -54,11 +54,11 @@ class ZRMFlowSheetBuilder:
         segments_area : list[float]
             Surface areas of the segmented membrane zones.
         void_in_volumes : float | list[float]
-            List of inlet void volumes.
+            Inlet void volumes, with one entry per zone when given as a list.
             If scalar value is provided, the total volume is split by the
             number of zones.
         void_out_volumes : Optional[float | list[float]]
-            List of outlet void volumes.
+            Outlet void volumes, with one entry per zone when given as a list.
             If scalar value is provided, the total volume is split by the
             number of zones.
         name : str
@@ -89,6 +89,11 @@ class ZRMFlowSheetBuilder:
             void_in_volumes = [
                 void_in_volumes / self.n_zones for _ in range(self.n_zones)
             ]
+        elif len(void_in_volumes) != self.n_zones:
+            raise ValueError(
+                f"Expected {self.n_zones} entries in void_in_volumes, "
+                f"got {len(void_in_volumes)}."
+            )
 
         if any(volume <= 0 for volume in void_in_volumes):
             raise ValueError("All inlet cstr volumes must be positive.")
@@ -100,6 +105,11 @@ class ZRMFlowSheetBuilder:
             void_out_volumes = [
                 void_out_volumes / self.n_zones for _ in range(self.n_zones)
             ]
+        elif len(void_out_volumes) != self.n_zones:
+            raise ValueError(
+                f"Expected {self.n_zones} entries in void_out_volumes, "
+                f"got {len(void_out_volumes)}."
+            )
         if any(volume <= 0 for volume in void_out_volumes):
             raise ValueError("All outlet cstr volumes must be positive.")
         self.void_out_volumes = void_out_volumes

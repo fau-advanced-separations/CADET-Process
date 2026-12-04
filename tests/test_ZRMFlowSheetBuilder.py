@@ -89,7 +89,7 @@ class TestZRMFlowsheetBuilder(unittest.TestCase):
 
     # --- Boundary Tests ---
     def test_invalid_inputs(self):
-        # Negative or mismatched volumes or areas
+        # Negative volumes or areas and unsupported configuration
         with self.assertRaises(ValueError):
             ZRMFlowSheetBuilder(
                 configuration="axial",
@@ -116,6 +116,25 @@ class TestZRMFlowsheetBuilder(unittest.TestCase):
                 void_in_volumes=[1.0, 2.0],
                 void_out_volumes=[1.0, 2.0],
             )
+
+    def test_void_volume_lists_require_one_entry_per_zone(self):
+        for argument in ("void_in_volumes", "void_out_volumes"):
+            for count in (1, 3):
+                with self.subTest(argument=argument, count=count):
+                    volumes = {
+                        "void_in_volumes": [1.0, 2.0],
+                        "void_out_volumes": [1.0, 2.0],
+                    }
+                    volumes[argument] = [1.0] * count
+                    with self.assertRaisesRegex(
+                        ValueError, f"Expected 2 entries in {argument}, got {count}"
+                    ):
+                        ZRMFlowSheetBuilder(
+                            configuration="axial",
+                            zone_template=self.zone_template,
+                            segments_area=[1.0, 1.0],
+                            **volumes,
+                        )
 
     # --- Structural Tests ---
     def test_binding(self):
