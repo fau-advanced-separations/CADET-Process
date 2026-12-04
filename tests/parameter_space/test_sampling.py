@@ -406,6 +406,22 @@ def test_sample_raises_on_dependent_equality_constraint(column):
         space.sample(1, seed=0, pool_size=50)
 
 
+def test_sample_raises_on_integer_equality_constraint(column):
+    # a + b == 4.5 is met on continuous candidates; rounding b afterwards
+    # would return e.g. a = 0.88, b = 4, which violates the equality
+    space = ParameterSpace()
+    space.add_case(column)
+    a = RangedParameter("a", float, lb=0.1, ub=0.9)
+    b = RangedParameter("b", int, lb=1, ub=10)
+    space.add_parameter(a, path="length")
+    space.add_parameter(b, path="diameter")
+    space.add_linear_equality_constraint(
+        LinearEqualityConstraint([a, b], lhs=[1.0, 1.0], b=4.5)
+    )
+    with pytest.raises(ValueError, match="integer"):
+        space.sample(1, seed=0, pool_size=50)
+
+
 # ── unbounded guard ───────────────────────────────────────────────────────────
 
 

@@ -205,6 +205,8 @@ class HopsySampler(SamplerBase):
     the polytope (a relaxation); SamplerBase enforces them by rejection.
     Equality constraints referencing dependent parameters raise, because an
     equality on continuous values cannot be met by rejection sampling.
+    Equality constraints referencing integer parameters raise for the same
+    reason: integer rounding after sampling breaks the equality.
     """
 
     def __init__(self, pool_size: int = 100_000) -> None:
@@ -229,6 +231,16 @@ class HopsySampler(SamplerBase):
                 "Linear equality constraints referencing dependent parameters "
                 "cannot be enforced by sampling; express the constraint in "
                 "independent parameters instead."
+            )
+        integer_names = {p.name for p in space.integer_parameters}
+        if any(
+            any(p.name in integer_names for p in c.parameters)
+            for c in space._linear_equality_constraints
+        ):
+            raise ValueError(
+                "Linear equality constraints referencing integer parameters "
+                "cannot be enforced by sampling, since rounding the sample "
+                "breaks the equality; provide initial values instead."
             )
         independent_rows = np.array(
             [
