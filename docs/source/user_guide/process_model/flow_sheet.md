@@ -125,38 +125,46 @@ name: flow_sheet_splitter
 Multiple Output Streams.
 ```
 
+The diagram shows a split into two outlets. In the example below, the two branches instead feed parallel stirred tanks, which then discharge into a shared outlet.
+
 ```{code-cell} ipython3
 :tags: [hide-cell]
 
+from CADETProcess.processModel import Cstr
+
 inlet = Inlet(component_system, 'inlet')
 inlet.flow_rate = 1e-6
-outlet_a = Outlet(component_system, 'outlet_a')
-outlet_b = Outlet(component_system, 'outlet_b')
+reactor_a = Cstr(component_system, 'reactor_a')
+reactor_b = Cstr(component_system, 'reactor_b')
+outlet = Outlet(component_system, 'outlet')
 
 flow_sheet = FlowSheet(component_system)
 
 flow_sheet.add_unit(inlet)
-flow_sheet.add_unit(outlet_a)
-flow_sheet.add_unit(outlet_b)
+flow_sheet.add_unit(reactor_a)
+flow_sheet.add_unit(reactor_b)
+flow_sheet.add_unit(outlet)
 
-flow_sheet.add_connection(inlet, outlet_a)
-flow_sheet.add_connection(inlet, outlet_b)
+flow_sheet.add_connection(inlet, reactor_a)
+flow_sheet.add_connection(inlet, reactor_b)
+flow_sheet.add_connection(reactor_a, outlet)
+flow_sheet.add_connection(reactor_b, outlet)
 ```
 
 To set the output state, use the {meth}`~CADETProcess.processModel.FlowSheet.set_output_state` method.
 The first argument of the method is the corresponding unit.
-The second argument is a dictionary of outgoing units with the fraction of the stream that is transported to that destination.
+The second argument is a dictionary that maps each downstream unit name to its fraction of the stream. Any connected downstream unit can be a destination.
 Note that the sum of fractions must add up to $1$.
-For example, if $100 \%$ of the flow should be directed to `outlet_a`, set the following:
+For example, if $100 \%$ of the flow should be directed to `reactor_a`, set the following:
 
 ```{code-cell} ipython3
-flow_sheet.set_output_state('inlet', {'outlet_a': 1})
+flow_sheet.set_output_state('inlet', {'reactor_a': 1})
 ```
 
 For a 50/50 split, set the following:
 
 ```{code-cell} ipython3
-flow_sheet.set_output_state('inlet', {'outlet_a': 0.5, 'outlet_b': 0.5})
+flow_sheet.set_output_state('inlet', {'reactor_a': 0.5, 'reactor_b': 0.5})
 ```
 
 The current state of all units in the system is stored in the {class}`~CADETProcess.processModel.FlowSheet.output_states` attribute:
@@ -180,7 +188,7 @@ If the `flow_rate` of a {class}`~CADETProcess.processModel.Cstr` is `None`, the 
 This can be useful when e.g. modelling valves.
 
 Since internal recycles are also possible in **CADET-Process**, the actual flow rates for every unit operation can be calculated with the {meth}`~CADETProcess.processModel.FlowSheet.get_flow_rates`.
-Considering the previous example depicted {ref}`above <flow_sheet_splitter>` and assuming a flow rate of $1~mL\cdot s^{-1}$, the flow rate is evenly split:
+In the previous example, the inlet supplies $1~mL\cdot s^{-1}$ and each reactor receives half of that flow:
 
 ```{code-cell} ipython3
 print(flow_sheet.get_flow_rates())
