@@ -7,6 +7,7 @@
 * [Florian Schnunk](https://github.com/flo-schu)
 * [Hannah Lanzrath](https://github.com/hannahlanzrath) (Forschungszentrum Juelich GmbH, IBG-1: Biotechnology, Juelich, Germany)
 * [Daniel Klauss](https://github.com/daklauss) (Forschungszentrum Juelich GmbH, IBG-1: Biotechnology, Juelich, Germany)
+* [Anan Ezeiry](https://github.com/AnanEzeiry)
 
 ## Funding Acknowledgement
 
