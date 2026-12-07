@@ -2352,7 +2352,9 @@ class OptimizationProblem(Problem):
                 np.asarray(func(value, *args, **kwargs), dtype=float)
             )
             if len(result) != n_per_case:
-                raise CADETProcessError(
+                # A wrong count is a mistake in the metric, not a failed
+                # candidate, so it must not be scored with bad_metrics.
+                raise ValueError(
                     f"Expected {n_per_case} values, got {len(result)}."
                 )
             return result
