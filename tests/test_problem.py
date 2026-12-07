@@ -715,18 +715,13 @@ def test_evaluate_accepts_denormalized_upper_bound_of_log_parameter():
     assert simulated == [10.0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#51: rounding to significant digits moves 1.058 to 1.1, "
-    "across the upper bound 1.06, and set_values rejects it",
-)
 def test_evaluate_keeps_rounded_value_inside_bounds():
     parameter = RangedParameter(
         "v", float, lb=0.5, ub=1.06, significant_digits=2
     )
     problem, simulated = _recording_problem(parameter)
     problem.evaluate({"v": 1.058})
-    assert 0.5 <= simulated[0] <= 1.06
+    assert simulated == [1.0]
 
 
 def test_proposals_rounding_to_one_value_share_the_cache():
