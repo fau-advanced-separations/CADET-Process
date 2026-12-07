@@ -1,7 +1,9 @@
+import math
 from dataclasses import dataclass
 
 import numpy as np
 import pytest
+from CADETProcess import CADETProcessError
 from CADETProcess.evaluation_pipeline import EvaluationFailure, EvaluationPipeline
 from CADETProcess.metric_space import Metric, MetricSpace
 from CADETProcess.parameter_space import ParameterSpace, RangedParameter
@@ -661,16 +663,52 @@ def test_every_backend_receives_the_prepared_assignment():
     assert model.value == parameter_space.resolve(recording.received[0])["w"]
 
 
-def test_evaluate_rejects_value_outside_bounds_before_the_backend():
+def test_evaluate_fails_candidate_outside_bounds_before_the_backend():
+    """A value outside its bounds is a failed candidate (CADETProcessError),
+    not a bug, and never reaches the backend."""
     parameter_space = ParameterSpace()
     parameter_space.add_parameter(RangedParameter("v", float, lb=0.0, ub=1.0))
     metric_space = MetricSpace()
     metric_space.add_metric(Metric("out"))
     recording = RecordingBackend()
     problem = Problem(parameter_space, metric_space, backend=recording)
-    with pytest.raises(ValueError, match="outside"):
+    with pytest.raises(CADETProcessError, match="outside the parameter bounds"):
         problem.evaluate({"v": 1.5})
     assert recording.received == []
+
+
+def test_evaluate_fails_candidate_outside_bounds_before_its_dependencies_run():
+    """An independent value outside its bounds fails the candidate even when a
+    dependency is undefined there (``w = sqrt(v)`` for ``v < 0``)."""
+    parameter_space = ParameterSpace()
+    v = RangedParameter("v", float, lb=0.1, ub=2.0)
+    w = RangedParameter("w", float, lb=0.0, ub=2.0)
+    parameter_space.add_parameter(v)
+    parameter_space.add_parameter(w)
+    parameter_space.add_dependency(w, [v], transform=math.sqrt)
+    metric_space = MetricSpace()
+    metric_space.add_metric(Metric("out"))
+    recording = RecordingBackend()
+    problem = Problem(parameter_space, metric_space, backend=recording)
+    with pytest.raises(CADETProcessError, match="outside the parameter bounds"):
+        problem.evaluate({"v": -0.1})
+    assert recording.received == []
+
+
+def test_evaluate_keeps_exception_of_dependency_inside_bounds():
+    """A dependency raising for values inside the bounds is a bug and keeps
+    its exception."""
+    parameter_space = ParameterSpace()
+    v = RangedParameter("v", float, lb=0.0, ub=2.0)
+    w = RangedParameter("w", float, lb=0.0, ub=2.0)
+    parameter_space.add_parameter(v)
+    parameter_space.add_parameter(w)
+    parameter_space.add_dependency(w, [v], transform=lambda x: 1 / x)
+    metric_space = MetricSpace()
+    metric_space.add_metric(Metric("out"))
+    problem = Problem(parameter_space, metric_space, backend=RecordingBackend())
+    with pytest.raises(ZeroDivisionError):
+        problem.evaluate({"v": 0.0})
 
 
 # ── Trial-point preparation (#51) ─────────────────────────────────────────────
@@ -697,11 +735,6 @@ def _recording_problem(parameter):
     return Problem(parameter_space, metric_space, backend=pipeline), simulated
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#51: denormalizing the upper bound of a log parameter overshoots it "
-    "by round-off, and set_values rejects the result",
-)
 def test_evaluate_accepts_denormalized_upper_bound_of_log_parameter():
     from CADETProcess.parameter_space import TransformedSpace
 

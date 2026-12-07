@@ -138,6 +138,31 @@ HopsySampler(pool_size=2000).sample(wide, 5, seed=0)
 
 See {ref}`variable_normalization_guide` for the full set of transforms; `RangedParameter.normalization` is the same mechanism used by {meth}`~CADETProcess.optimization.OptimizationProblem.add_variable`.
 
+(proposed_point_guide)=
+## From a Proposed Point to a Written Value
+
+An optimizer, sampler, or surrogate proposes values; before anything is evaluated, every value passes through the same steps.
+{meth}`~CADETProcess.problem.Problem.evaluate` applies them before any backend runs, so a pipeline and a surrogate always see the same point, and the optimizer records that point rather than the raw proposal.
+
+1. **Clip round-off.** A value outside a bound by floating-point round-off is moved onto the bound, for example a log-scaled upper bound of 10 reproduced as 10.000000000000002. The margin is $10^{-9}$, measured on the parameter's normalized scale, or relative to its range without normalization. It is fixed, since it only absorbs arithmetic noise.
+2. **Quantize.** With `significant_digits`, a value inside the bounds goes to the nearest value with that many digits that still lies inside the bounds. Bounds that contain no such value are rejected when the parameter is created.
+3. **Resolve and check the bounds.** Dependent parameters are computed from the prepared values, each after all of its inputs. Every value, independent or dependent, is checked against its bounds as soon as it is known, and before any dependency uses it, since a dependency may be undefined outside the bounds, such as a square root of a negative value, also deep in a chain. A value outside its bounds makes the candidate a failed evaluation; the optimizer scores it with `bad_metrics` instead of stopping.
+4. **Write.** The values are written into the targets. A value the model itself refuses as physically invalid, such as a porosity above 1, also makes the candidate a failed evaluation.
+
+For a failed candidate, the optimizer records the proposed values. A dependent value whose inputs lie outside their bounds is recorded as NaN, since its dependency is not called.
+
+Linear constraints do not block evaluation: an infeasible point can still be evaluated, and its violation is measured on the result.
+{meth}`~CADETProcess.parameter_space.ParameterSpace.prepare` runs the steps before writing without writing anything:
+
+```{code-cell} ipython3
+rounded = ParameterSpace()
+rounded.add_parameter(RangedParameter("q", float, lb=0.5, ub=1.06, significant_digits=2))
+
+rounded.prepare({"q": 1.058})  # plain rounding would give 1.1, outside the bounds
+```
+
+A direct {meth}`~CADETProcess.parameter_space.ParameterSpace.set_values` with a value outside the bounds still raises `ValueError`, since outside an optimization such a value is usually a mistake.
+
 ## Sampling
 
 {meth}`~CADETProcess.parameter_space.ParameterSpace.sample` draws feasible points as named assignments.

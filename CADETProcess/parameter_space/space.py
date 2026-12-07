@@ -41,6 +41,7 @@ from typing import Any, Optional
 import numpy as np
 import numpy.typing as npt
 
+from CADETProcess.CADETProcessError import CADETProcessError
 from CADETProcess.parameter_space.constraints import (
     LinearConstraint,
     LinearEqualityConstraint,
@@ -384,10 +385,11 @@ class ParameterSpace:
         """Resolve a named independent assignment to the full parameter assignment.
 
         Dependent parameter values are computed from the independent values in
-        topological order.  Each value is quantized onto its parameter's
-        ``significant_digits`` grid (``RangedParameter.quantize``) before any
-        dependency consumes it, so the resolved values satisfy the declared
-        transforms.
+        topological order.  Each value first has round-off overshoots moved
+        onto its bounds (``RangedParameter.clip_round_off``) and is then
+        quantized onto its ``significant_digits`` grid
+        (``RangedParameter.quantize``), before any dependency consumes it, so
+        the resolved values satisfy the declared transforms.
 
         Parameters
         ----------
@@ -411,6 +413,41 @@ class ParameterSpace:
         RuntimeError
             If dependency declarations leave a parameter unresolvable.
         """
+        return self._resolve(assignment)
+
+    def _resolve(
+        self, assignment: Mapping[str, Any], *, outside: Optional[str] = None
+    ) -> dict[str, Any]:
+        """``resolve``, plus a choice for values outside their bounds.
+
+        Internal until the handling of failed candidates is decided: Problem
+        fails a candidate with ``"raise"``, and the optimizer records one with
+        ``"nan"``.  With either, no dependency receives a value outside the
+        bounds, however deep in a chain, since it may be undefined there
+        (``sqrt`` of a negative value).
+
+        Parameters
+        ----------
+        assignment : Mapping
+            As for ``resolve``.
+        outside : {None, "raise", "nan"}, optional
+            None passes a value outside its bounds on to the dependencies, as
+            ``resolve`` does.  ``"raise"`` raises ``CADETProcessError`` for the
+            first such value.  ``"nan"`` keeps the value but resolves every
+            dependent parameter with an input outside its bounds to NaN
+            without calling its transform; a NaN input counts as outside, so
+            NaN propagates down a chain.  The default is None.
+
+        Raises
+        ------
+        CADETProcessError
+            If *outside* is ``"raise"`` and a value lies outside its bounds.
+        Other exceptions as for ``resolve``.
+        """
+        if outside not in (None, "raise", "nan"):
+            raise ValueError(
+                f"outside must be None, 'raise' or 'nan', got {outside!r}."
+            )
         if not isinstance(assignment, Mapping):
             raise TypeError(
                 "resolve takes a named assignment (Mapping of parameter name to "
@@ -437,9 +474,30 @@ class ParameterSpace:
             )
 
         parameters = {p.name: p for p in self._parameters}
+
+        def is_outside(name: str) -> bool:
+            parameter = parameters[name]
+            # NaN fails the comparison, so it counts as outside.
+            return isinstance(parameter, RangedParameter) and not (
+                parameter.lb <= values[name] <= parameter.ub
+            )
+
+        def settle(name: str, value: Any) -> Any:
+            parameter = parameters[name]
+            value = self._round(parameter, value)
+            if (
+                outside == "raise"
+                and isinstance(parameter, RangedParameter)
+                and not parameter.lb <= value <= parameter.ub
+            ):
+                raise CADETProcessError(
+                    f"Candidate outside the parameter bounds: {name}={value} "
+                    f"not in [{parameter.lb}, {parameter.ub}]."
+                )
+            return value
+
         values: dict[str, Any] = {
-            name: self._round(parameters[name], value)
-            for name, value in assignment.items()
+            name: settle(name, value) for name, value in assignment.items()
         }
         changed = True
         while changed:
@@ -452,7 +510,12 @@ class ParameterSpace:
                     args = [values[p.name] for p in dep.independent_parameters]
                 except KeyError:
                     continue
-                values[name] = self._round(parameters[name], dep.transform(*args))
+                if outside == "nan" and any(
+                    is_outside(p.name) for p in dep.independent_parameters
+                ):
+                    values[name] = np.nan
+                else:
+                    values[name] = settle(name, dep.transform(*args))
                 changed = True
         unresolved = [p.name for p in self._parameters if p.name not in values]
         if unresolved:
@@ -465,8 +528,10 @@ class ParameterSpace:
     def prepare(self, assignment: Mapping[str, Any]) -> dict[str, Any]:
         """Return the independent values that an evaluation of *assignment* uses.
 
-        Quantizes each value onto its parameter's ``significant_digits`` grid
-        (``RangedParameter.quantize``), resolves
+        Moves round-off overshoots onto the bounds
+        (``RangedParameter.clip_round_off``), quantizes each value onto its
+        parameter's ``significant_digits`` grid (``RangedParameter.quantize``),
+        resolves
         the dependent parameters and validates every value, independent and
         dependent, without writing anything.  The result is what
         ``set_values`` writes for the independent parameters, so a backend
@@ -502,9 +567,9 @@ class ParameterSpace:
 
     @staticmethod
     def _round(parameter: ParameterBase, value: Any) -> Any:
-        """Quantize *value* if *parameter* is a ``RangedParameter``."""
+        """Clip round-off onto the bounds, then quantize, for a ``RangedParameter``."""
         if isinstance(parameter, RangedParameter):
-            return parameter.quantize(value)
+            return parameter.quantize(parameter.clip_round_off(value))
         return value
 
     # ── Constraints ───────────────────────────────────────────────────────────
