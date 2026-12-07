@@ -2403,15 +2403,8 @@ def test_show_evaluation_progress_reaches_pipeline():
 
 
 # ── Trial-point preparation (#51) ─────────────────────────────────────────────
-# Reproducers; each fails on dev for the reason stated in its xfail marker.
-
-
-def test_point_far_outside_bounds_scores_as_failed_candidate():
-    op = OptimizationProblem("excursion", use_diskcache=False)
-    op.add_evaluation_object(EvaluationObject())
-    op.add_variable("var_0", parameter_path="scalar_param", lb=0, ub=1)
-    op.add_objective(lambda evaluation_object: evaluation_object.scalar_param)
-    np.testing.assert_equal(op.evaluate_objectives([1.5]), [np.inf])
+# Bound handling per kind of proposed value is tabulated in
+# tests/parameter_space/test_value_preparation.py.
 
 
 @pytest.mark.xfail(
@@ -2439,22 +2432,6 @@ def test_objective_with_wrong_number_of_values_raises():
     )
     with pytest.raises(ValueError, match="Expected 1 values, got 2"):
         op.evaluate_objectives([0.5])
-
-
-def test_recorded_integer_value_is_the_evaluated_one():
-    """The optimizer records points via get_dependent_values; an integer
-    parameter must be recorded as the rounded value that is written."""
-    evaluation_object = EvaluationObject()
-    op = OptimizationProblem("integer", use_diskcache=False)
-    op.add_evaluation_object(evaluation_object)
-    op.add_variable(
-        "n", parameter_path="scalar_param", lb=0, ub=10, parameter_type=int
-    )
-    op.add_objective(lambda evaluation_object: evaluation_object.scalar_param)
-
-    op.evaluate_objectives([3.4])
-    assert evaluation_object.scalar_param == 3
-    np.testing.assert_equal(op.get_dependent_values([3.4]), [3])
 
 
 @pytest.mark.parametrize(
