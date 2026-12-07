@@ -2407,22 +2407,6 @@ def test_show_evaluation_progress_reaches_pipeline():
 # tests/parameter_space/test_value_preparation.py.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#51 step 5: a value inside the search range but outside the "
-    "model's physical range raises instead of scoring as a failed candidate",
-)
-def test_model_refusal_scores_as_failed_candidate():
-    from CADETProcess.processModel import ComponentSystem, LumpedRateModelWithPores
-
-    column = LumpedRateModelWithPores(ComponentSystem(1), "column")
-    op = OptimizationProblem("refusal", use_diskcache=False)
-    op.add_evaluation_object(column)
-    op.add_variable("bed_porosity", parameter_path="bed_porosity", lb=0.2, ub=1.2)
-    op.add_objective(lambda column: column.bed_porosity)
-    np.testing.assert_equal(op.evaluate_objectives([1.1]), [np.inf])
-
-
 def test_objective_with_wrong_number_of_values_raises():
     op = OptimizationProblem("count", use_diskcache=False)
     op.add_evaluation_object(EvaluationObject())

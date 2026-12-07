@@ -207,10 +207,16 @@ def _make_injection_wrapper(func: Callable, requires: list[str]) -> Callable:
 
 
 def _make_root_wrapper(func: Callable, arg_name: str) -> Callable:
-    """Pass the object or trial assignment carried by a root context."""
+    """Pass the object or trial assignment carried by a root context.
+
+    A failed parameter write delivers an `EvaluationFailure` in place of the
+    context; it is passed on unchanged.
+    """
 
     def wrapper(**kwargs: Any) -> Any:
-        ctx: _EvaluationContext = kwargs[arg_name]
+        ctx: _EvaluationContext | EvaluationFailure = kwargs[arg_name]
+        if isinstance(ctx, EvaluationFailure):
+            return ctx
         return func(ctx.obj)
 
     wrapper.__signature__ = inspect.Signature(
@@ -268,12 +274,21 @@ def _make_set_values_node(space: ParameterSpace, *, include_trial: bool = False)
         x: Mapping[str, Any],
         cases: list[Any],
         cache_nonce: str | None,
-    ) -> list[_EvaluationContext]:
-        if include_trial:
-            assignment = space._set_values(x)
-        else:
-            space.set_values(x)
-            assignment = None
+    ) -> list[_EvaluationContext | EvaluationFailure]:
+        try:
+            if include_trial:
+                assignment = space._set_values(x)
+            else:
+                space.set_values(x)
+                assignment = None
+        except CADETProcessError as e:
+            # A refused write is an expected failure of the candidate: return
+            # it like every other node does, one per case, rather than raise
+            # through pipefunc, which reports a raise as a crash.
+            failure = EvaluationFailure(
+                stage=_EVALUATION_CONTEXTS, reason=str(e), exc=e, recoverable=False
+            )
+            return [failure] * max(len(cases), 1)
         x_key: tuple = tuple(
             (p.name, x[p.name]) for p in space.independent_parameters
         )

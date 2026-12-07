@@ -367,6 +367,32 @@ def test_failing_node_returns_evaluation_failure(single_space):
     assert "boom" in results["result"].reason
 
 
+def test_refused_write_returns_evaluation_failure_per_case():
+    """A value the model refuses fails every case as an `EvaluationFailure`
+    instead of raising through pipefunc, which reports a raise as a crash."""
+    from CADETProcess.dataStructure import RangedFloat, Structure
+    from CADETProcess.parameter_space.parameters import RangedParameter
+
+    class Porous(Structure):
+        porosity = RangedFloat(lb=0, ub=1, default=0.5)
+
+    space = _make_space(Porous(), Porous())
+    space.add_parameter(
+        RangedParameter("p", float, lb=0.2, ub=1.2), path="porosity"
+    )
+    pipeline = EvaluationPipeline(space)
+    pipeline.add_evaluator(lambda model: model.porosity, output_name="porosity")
+
+    results = pipeline.evaluate({"p": 1.1})
+
+    assert len(results["porosity"]) == 2
+    for failure in results["porosity"]:
+        assert isinstance(failure, EvaluationFailure)
+        assert failure.stage == "evaluation_contexts"
+        assert not failure.recoverable
+        assert "refuses" in failure.reason
+
+
 def test_failure_propagates_to_downstream_node(single_space):
     def bad_node(model):
         raise RuntimeError("upstream failure")

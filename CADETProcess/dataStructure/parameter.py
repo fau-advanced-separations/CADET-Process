@@ -10,6 +10,16 @@ import numpy.typing as npt
 from .dataStructure import Descriptor
 
 
+class ParameterDomainError(ValueError):
+    """A value lies outside the range a model parameter accepts.
+
+    Raised by the range checks of model descriptors, e.g. for a porosity above
+    1.  It is a ``ValueError``, so existing handlers keep working; an
+    optimization write path can tell it apart from a bug and treat the
+    candidate as failed.
+    """
+
+
 class ParameterBase(Descriptor):
     """
     Base class for model parameters with potential constraints or type-casting.
@@ -931,13 +941,17 @@ class Ranged(ParameterBase):
 
         Raises
         ------
-        ValueError
+        ParameterDomainError
             If the value is outside the specified bounds.
         """
         if self.lb_op(value, self.lb):
-            raise ValueError(f"Value {value} violates the lower bound of {self.lb}")
+            raise ParameterDomainError(
+                f"Value {value} violates the lower bound of {self.lb}"
+            )
         elif self.ub_op(value, self.ub):
-            raise ValueError(f"Value {value} violates the upper bound of {self.ub}")
+            raise ParameterDomainError(
+                f"Value {value} violates the upper bound of {self.ub}"
+            )
 
     def _check(self, instance: Any, value: Any, recursive: bool = False) -> None:
         """
@@ -1014,7 +1028,7 @@ class RangedArray(Ranged):
 
         Raises
         ------
-        ValueError
+        ParameterDomainError
             If any element(s) of the array are outside the specified bounds. The raised exception
             indicates the index/indices of out-of-bound values.
         """
@@ -1022,13 +1036,13 @@ class RangedArray(Ranged):
 
         if np.any(self.lb_op(value_array, self.lb)):
             idx = np.where(self.lb_op(value_array, self.lb))[0]
-            raise ValueError(
+            raise ParameterDomainError(
                 f"Element(s) at index/indices {idx} violate the lower bound of {self.lb}"
             )
 
         elif np.any(self.ub_op(value_array, self.ub)):
             idx = np.where(self.ub_op(value_array, self.ub))[0]
-            raise ValueError(
+            raise ParameterDomainError(
                 f"Element(s) at index/indices {idx} violate the upper bound of {self.ub}"
             )
 
