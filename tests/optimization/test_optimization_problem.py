@@ -2393,3 +2393,52 @@ def test_same_named_evaluation_objects_stay_distinct_in_metric_coordinates():
 def test_show_evaluation_progress_reaches_pipeline():
     op = OptimizationProblem("progress", use_diskcache=False, show_evaluation_progress=True)
     assert op._backend.show_progress
+
+
+# ── Trial-point preparation (#51) ─────────────────────────────────────────────
+# Reproducers; each fails on dev for the reason stated in its xfail marker.
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#51: a point far outside the bounds (COBYLA proposes such points) "
+    "raises ValueError from set_values instead of scoring as a failed candidate",
+)
+def test_point_far_outside_bounds_scores_as_failed_candidate():
+    op = OptimizationProblem("excursion", use_diskcache=False)
+    op.add_evaluation_object(EvaluationObject())
+    op.add_variable("var_0", parameter_path="scalar_param", lb=0, ub=1)
+    op.add_objective(lambda evaluation_object: evaluation_object.scalar_param)
+    np.testing.assert_equal(op.evaluate_objectives([1.5]), [np.inf])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#51 step 5: a value inside the search range but outside the "
+    "model's physical range raises instead of scoring as a failed candidate",
+)
+def test_model_refusal_scores_as_failed_candidate():
+    from CADETProcess.processModel import ComponentSystem, LumpedRateModelWithPores
+
+    column = LumpedRateModelWithPores(ComponentSystem(1), "column")
+    op = OptimizationProblem("refusal", use_diskcache=False)
+    op.add_evaluation_object(column)
+    op.add_variable("bed_porosity", parameter_path="bed_porosity", lb=0.2, ub=1.2)
+    op.add_objective(lambda column: column.bed_porosity)
+    np.testing.assert_equal(op.evaluate_objectives([1.1]), [np.inf])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#51: an objective returning the wrong number of values is a bug "
+    "but is scored as a failed candidate",
+)
+def test_objective_with_wrong_number_of_values_raises():
+    op = OptimizationProblem("count", use_diskcache=False)
+    op.add_evaluation_object(EvaluationObject())
+    op.add_variable("var_0", parameter_path="scalar_param", lb=0, ub=1)
+    op.add_objective(
+        lambda evaluation_object: [evaluation_object.scalar_param, 1.0], n_objectives=1
+    )
+    with pytest.raises(ValueError, match="Expected 1 values, got 2"):
+        op.evaluate_objectives([0.5])
