@@ -917,9 +917,27 @@ class OptimizationProblem(Problem):
         return results
 
     def _resolve_full_vector(self, x: npt.ArrayLike) -> np.ndarray:
-        """Resolve a single independent vector to a full parameter vector."""
-        all_vals = self._resolved_assignment(x, get_dependent_values=True)
-        return np.array([all_vals[p.name] for p in self._parameter_space.parameters])
+        """Resolve a single independent vector to a full parameter vector.
+
+        Converts *x* the way evaluation does (``decode``, which rounds integer
+        parameters, then ``resolve``), so a recorded point is the evaluated
+        one.  Bounds are not checked: recorded points may lie outside them.
+        """
+        space = self._parameter_space
+        values = list(np.asarray(x, dtype=object).ravel())
+        independent = space.independent_parameters
+        if len(values) != len(independent):
+            raise ValueError(f"Expected {len(independent)} values, got {len(values)}.")
+        named = dict(zip((p.name for p in independent), values))
+        categorical_names = {p.name for p in space.categorical_parameters}
+        assignment = self.transformed_space.decode(
+            [v for name, v in named.items() if name not in categorical_names],
+            categorical_values={
+                name: v for name, v in named.items() if name in categorical_names
+            },
+        )
+        all_vals = space.resolve(assignment)
+        return np.array([all_vals[p.name] for p in space.parameters])
 
     def _resolved_assignment(
         self, x: npt.ArrayLike, get_dependent_values: bool

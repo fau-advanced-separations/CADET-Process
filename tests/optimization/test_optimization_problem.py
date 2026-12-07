@@ -2437,3 +2437,19 @@ def test_objective_with_wrong_number_of_values_raises():
     )
     with pytest.raises(ValueError, match="Expected 1 values, got 2"):
         op.evaluate_objectives([0.5])
+
+
+def test_recorded_integer_value_is_the_evaluated_one():
+    """The optimizer records points via get_dependent_values; an integer
+    parameter must be recorded as the rounded value that is written."""
+    evaluation_object = EvaluationObject()
+    op = OptimizationProblem("integer", use_diskcache=False)
+    op.add_evaluation_object(evaluation_object)
+    op.add_variable(
+        "n", parameter_path="scalar_param", lb=0, ub=10, parameter_type=int
+    )
+    op.add_objective(lambda evaluation_object: evaluation_object.scalar_param)
+
+    op.evaluate_objectives([3.4])
+    assert evaluation_object.scalar_param == 3
+    np.testing.assert_equal(op.get_dependent_values([3.4]), [3])
