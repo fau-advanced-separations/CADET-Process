@@ -336,7 +336,10 @@ class LinearConstraintsSooTestProblem(TestProblem):
 
         test_kwargs["err_msg"] = error
         np.testing.assert_allclose(f, f_true, **test_kwargs)
-        np.testing.assert_allclose(x, x_true, **test_kwargs)
+        # Points tying exactly on the objective are all returned, so every
+        # returned point must lie near the optimum, and there is at least one.
+        assert len(x) >= 1
+        np.testing.assert_allclose(x, np.broadcast_to(x_true, x.shape), **test_kwargs)
 
 
 class NonlinearConstraintsSooTestProblem(TestProblem):
@@ -399,7 +402,10 @@ class NonlinearConstraintsSooTestProblem(TestProblem):
 
         test_kwargs["err_msg"] = error
         np.testing.assert_allclose(f, f_true, **test_kwargs)
-        np.testing.assert_allclose(x, x_true, **test_kwargs)
+        # Points tying exactly on the objective are all returned, so every
+        # returned point must lie near the optimum, and there is at least one.
+        assert len(x) >= 1
+        np.testing.assert_allclose(x, np.broadcast_to(x_true, x.shape), **test_kwargs)
 
 
 class LinearConstraintsSooTestProblem2(TestProblem):
@@ -441,7 +447,10 @@ class LinearConstraintsSooTestProblem2(TestProblem):
 
         test_kwargs["err_msg"] = error
         np.testing.assert_allclose(f, f_true, **test_kwargs)
-        np.testing.assert_allclose(x, x_true, **test_kwargs)
+        # Points tying exactly on the objective are all returned, so every
+        # returned point must lie near the optimum, and there is at least one.
+        assert len(x) >= 1
+        np.testing.assert_allclose(x, np.broadcast_to(x_true, x.shape), **test_kwargs)
 
 
 class LinearEqualityConstraintsSooTestProblem(TestProblem):
@@ -492,7 +501,10 @@ class LinearEqualityConstraintsSooTestProblem(TestProblem):
 
         test_kwargs["err_msg"] = error
         np.testing.assert_allclose(f, f_true, **test_kwargs)
-        np.testing.assert_allclose(x, x_true, **test_kwargs)
+        # Points tying exactly on the objective are all returned, so every
+        # returned point must lie near the optimum, and there is at least one.
+        assert len(x) >= 1
+        np.testing.assert_allclose(x, np.broadcast_to(x_true, x.shape), **test_kwargs)
 
 
 class NonlinearLinearConstraintsSooTestProblem(TestProblem):
@@ -539,7 +551,10 @@ class NonlinearLinearConstraintsSooTestProblem(TestProblem):
 
         test_kwargs["err_msg"] = error
         np.testing.assert_allclose(f, f_true, **test_kwargs)
-        np.testing.assert_allclose(x, x_true, **test_kwargs)
+        # Points tying exactly on the objective are all returned, so every
+        # returned point must lie near the optimum, and there is at least one.
+        assert len(x) >= 1
+        np.testing.assert_allclose(x, np.broadcast_to(x_true, x.shape), **test_kwargs)
 
 
 class LinearConstraintsMooTestProblem(TestProblem):

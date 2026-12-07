@@ -1,10 +1,17 @@
+import math
 import warnings
 
 import numpy as np
 import pytest
 from CADETProcess import CADETProcessError
 from CADETProcess.dataStructure import Float, Structure
-from CADETProcess.optimization import SLSQP, U_NSGA3, OptimizationProblem, Population
+from CADETProcess.optimization import (
+    COBYLA,
+    SLSQP,
+    U_NSGA3,
+    OptimizationProblem,
+    Population,
+)
 
 from tests.optimization.conftest import (
     EvaluationObject,
@@ -2399,11 +2406,6 @@ def test_show_evaluation_progress_reaches_pipeline():
 # Reproducers; each fails on dev for the reason stated in its xfail marker.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#51: a point far outside the bounds (COBYLA proposes such points) "
-    "raises ValueError from set_values instead of scoring as a failed candidate",
-)
 def test_point_far_outside_bounds_scores_as_failed_candidate():
     op = OptimizationProblem("excursion", use_diskcache=False)
     op.add_evaluation_object(EvaluationObject())
@@ -2453,3 +2455,40 @@ def test_recorded_integer_value_is_the_evaluated_one():
     op.evaluate_objectives([3.4])
     assert evaluation_object.scalar_param == 3
     np.testing.assert_equal(op.get_dependent_values([3.4]), [3])
+
+
+@pytest.mark.parametrize(
+    "optimizer, x0, records_failures",
+    [
+        # COBYLA evaluates candidates below x = 1, so they fail and are recorded.
+        (COBYLA(), [1.5], True),
+        # pymoo's repair replaces infeasible individuals before evaluation.
+        (U_NSGA3(pop_size=8, n_max_gen=3), None, False),
+    ],
+    ids=["COBYLA", "U_NSGA3"],
+)
+def test_optimizer_runs_with_dependency_undefined_outside_bounds(
+    optimizer, x0, records_failures
+):
+    """A chain y = x - 1, z = sqrt(y) is undefined wherever y < 0.
+
+    Every step of a run that resolves a proposal (feasibility check, pymoo's
+    repair, evaluation, recording) must handle x < 1 without calling sqrt:
+    the candidate fails, or is infeasible, and is recorded with z as NaN.
+    """
+    op = OptimizationProblem("chain", use_diskcache=False)
+    op.add_variable("x", lb=0.1, ub=2.0)
+    op.add_variable("y", lb=0.0, ub=2.0)
+    op.add_variable("z", lb=0.0, ub=2.0)
+    op.add_variable_dependency("y", ["x"], transform=lambda x: x - 1.0)
+    op.add_variable_dependency("z", ["y"], transform=math.sqrt)
+    # A fallback better than the optimum lures COBYLA below x = 1.
+    op.add_objective(lambda x: x[0], bad_metrics=0.5)
+
+    results = optimizer.optimize(op, x0=x0, save_results=False, use_checkpoint=False)
+
+    np.testing.assert_allclose(results.x[0][:2], [1.0, 0.0], atol=1e-2)
+    population = results.population_all
+    unresolvable = np.isnan(population.x.astype(float)).any(axis=1)
+    assert unresolvable.any() == records_failures
+    np.testing.assert_array_equal(population.f[unresolvable].ravel(), 0.5)

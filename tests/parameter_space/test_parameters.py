@@ -241,6 +241,40 @@ def test_quantize_without_significant_digits_is_identity():
     assert parameter.quantize(1.23456) == 1.23456
 
 
+def test_clip_round_off_moves_round_off_overshoot_onto_the_bound():
+    parameter = RangedParameter("p", lb=1.0, ub=10.0)
+    assert parameter.clip_round_off(np.nextafter(10.0, 11.0)) == 10.0
+    assert parameter.clip_round_off(1.0 - 1e-12) == 1.0
+    assert parameter.clip_round_off(5.0) == 5.0
+
+
+def test_clip_round_off_leaves_larger_overshoot_unchanged():
+    parameter = RangedParameter("p", lb=1.0, ub=10.0)
+    assert parameter.clip_round_off(10.0 + 1e-6) == 10.0 + 1e-6
+
+
+def test_clip_round_off_measures_against_the_bound_for_infinite_range():
+    parameter = RangedParameter("p", lb=1000.0)
+    assert parameter.clip_round_off(1000.0 - 1e-8) == 1000.0
+    assert parameter.clip_round_off(1000.0 - 1e-3) == 1000.0 - 1e-3
+
+
+def test_clip_round_off_on_a_log_scale_is_relative_to_the_value():
+    """Over many decades the physical range dwarfs a small lower bound; round-off
+    there is relative to the bound, so half of it is a real excursion."""
+    parameter = RangedParameter("k", lb=1e-6, ub=1e3, normalization="log")
+    assert parameter.clip_round_off(1e-6 * (1 - 1e-15)) == 1e-6
+    assert parameter.clip_round_off(1e3 * (1 + 1e-15)) == 1e3
+    assert parameter.clip_round_off(5e-7) == 5e-7
+    assert parameter.clip_round_off(-1.0) == -1.0
+
+
+def test_quantize_does_not_clip():
+    parameter = RangedParameter("p", lb=1.0, ub=10.0, significant_digits=2)
+    overshoot = np.nextafter(10.0, 11.0)
+    assert parameter.quantize(overshoot) == overshoot
+
+
 def test_bounds_without_grid_value_raise_at_construction():
     with pytest.raises(ValueError, match="no value with 2 significant digits"):
         RangedParameter("p", lb=1.041, ub=1.049, significant_digits=2)

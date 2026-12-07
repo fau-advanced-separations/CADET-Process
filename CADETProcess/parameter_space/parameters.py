@@ -15,6 +15,8 @@ import numbers
 from abc import ABC, abstractmethod
 from typing import Any, Literal, Optional
 
+import numpy as np
+
 from CADETProcess.numerics import round_to_significant_digits
 from CADETProcess.parameter_space.normalize import (
     AutoNormalizer,
@@ -261,6 +263,34 @@ class RangedParameter(ParameterBase):
             return -_largest_grid_value_at_most(-self.lb, digits)
         return rounded
 
+    def clip_round_off(self, value: float) -> float:
+        """Move *value* onto a bound it overshoots by at most ``BOUND_MARGIN``.
+
+        Absorbs floating-point round-off, such as 10.000000000000002 for
+        ``ub=10`` after a log transform; a larger excursion is returned
+        unchanged.  The overshoot is measured on the parameter's own scale:
+        in normalized coordinates (bounds at 0 and 1) when the parameter has
+        a normalization, so a log-scaled parameter spanning many decades does
+        not treat a value far below a small lower bound as round-off;
+        otherwise relative to the bound range, or to the bound's magnitude
+        (at least 1) when the range is infinite.
+        """
+        if self.lb <= value <= self.ub:
+            return value
+        bound = self.ub if value > self.ub else self.lb
+        if self._normalization is not None:
+            with np.errstate(invalid="ignore", divide="ignore"):
+                normalized = float(self.normalize(value))
+            # NaN (a log scale below its domain) fails both comparisons.
+            overshoot = max(normalized - 1.0, -normalized)
+        else:
+            span = self.ub - self.lb
+            scale = span if math.isfinite(span) else max(1.0, abs(bound))
+            overshoot = abs(value - bound) / scale
+        if overshoot <= BOUND_MARGIN:
+            return float(bound)
+        return value
+
     def normalize(self, value: float) -> float:
         """Map *value* from physical units to the normalized coordinate.
 
@@ -284,6 +314,18 @@ class RangedParameter(ParameterBase):
             f"parameter_type={self.parameter_type.__name__}, "
             f"lb={self.lb}, ub={self.ub})"
         )
+
+
+BOUND_MARGIN = 1e-9
+"""Largest overshoot of a bound treated as round-off, on the parameter's own scale.
+
+Measured in normalized coordinates when the parameter has a normalization,
+otherwise relative to the bound range (see ``RangedParameter.clip_round_off``).
+
+Far above floating-point round-off (about 1e-16 relative) and far below any
+excursion an optimizer makes on purpose.  Internal: it absorbs arithmetic
+noise, so it is neither a solver tolerance nor a problem setting.
+"""
 
 
 def _largest_grid_value_at_most(bound: float, digits: int) -> float:
