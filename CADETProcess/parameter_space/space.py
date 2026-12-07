@@ -42,6 +42,7 @@ import numpy as np
 import numpy.typing as npt
 
 from CADETProcess.CADETProcessError import CADETProcessError
+from CADETProcess.dataStructure.parameter import ParameterDomainError
 from CADETProcess.parameter_space.constraints import (
     LinearConstraint,
     LinearEqualityConstraint,
@@ -941,6 +942,11 @@ class ParameterSpace:
             independent parameters, supplied dependent values), if
             *validate_bounds* is True and a bound is violated, or if a
             parameter's ``validate`` rejects its resolved value.
+        CADETProcessError
+            If a target refuses a value as outside its physical range
+            (``ParameterDomainError``, e.g. a porosity above 1).  Values
+            written before the refusal stay written; the next ``set_values``
+            writes every value again.
         """
         self._set_values(assignment, validate_bounds=validate_bounds, tol=tol)
 
@@ -975,7 +981,14 @@ class ParameterSpace:
 
         for name, value in validated.items():
             if name in self._mappers:
-                self._mappers[name].set_value(value)
+                try:
+                    self._mappers[name].set_value(value)
+                except ParameterDomainError as exc:
+                    # Inside the search space but outside what the model
+                    # accepts: the candidate fails, it is not a bug.
+                    raise CADETProcessError(
+                        f"The model refuses {name}={value}: {exc}"
+                    ) from exc
 
         return all_values
 
