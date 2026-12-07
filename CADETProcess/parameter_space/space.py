@@ -462,6 +462,43 @@ class ParameterSpace:
             )
         return {p.name: values[p.name] for p in self._parameters}
 
+    def prepare(self, assignment: Mapping[str, Any]) -> dict[str, Any]:
+        """Return the independent values that an evaluation of *assignment* uses.
+
+        Rounds each value to its parameter's ``significant_digits``, resolves
+        the dependent parameters and validates every value, independent and
+        dependent, without writing anything.  The result is what
+        ``set_values`` writes for the independent parameters, so a backend
+        receiving it sees the evaluated point rather than the proposal.
+        Preparing a prepared assignment returns it unchanged, and resolving
+        it reproduces the dependent values that were validated here.
+        Linear constraints are not checked: an infeasible point can still be
+        evaluated.
+
+        Parameters
+        ----------
+        assignment : Mapping
+            Values for the independent parameters by name, in physical units.
+
+        Returns
+        -------
+        dict
+            Prepared values for the independent parameters, ordered by
+            registration.
+
+        Raises
+        ------
+        TypeError
+            If *assignment* is not a Mapping, or a parameter's ``validate``
+            rejects its resolved value.
+        ValueError
+            If *assignment* violates the input contract of ``resolve``, or a
+            parameter's ``validate`` rejects its resolved value.
+        """
+        all_values = self.resolve(assignment)
+        validated = {p.name: p.validate(all_values[p.name]) for p in self._parameters}
+        return {p.name: validated[p.name] for p in self.independent_parameters}
+
     @staticmethod
     def _round(parameter: ParameterBase, value: Any) -> Any:
         """Round *value* to the significant digits of *parameter*, if it has any."""

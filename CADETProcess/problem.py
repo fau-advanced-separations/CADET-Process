@@ -152,6 +152,12 @@ class Problem:
     ) -> dict[str, Any]:
         """Evaluate the declared metrics for a named parameter assignment.
 
+        The assignment is prepared first (``ParameterSpace.prepare``): values
+        are rounded to their significant digits and every value, including
+        the resolved dependent ones, is validated.  Every backend receives
+        the same prepared independent values, so a pipeline and a surrogate
+        evaluate the same point.
+
         Delegates to the backend, then validates each declared metric
         against its declared shape.  Backend outputs that are not declared
         in the metric space (pipeline intermediates) are dropped; declared
@@ -188,8 +194,9 @@ class Problem:
         RuntimeError
             If no backend is set.
         ValueError
-            If *output_names* contains an undeclared name, the backend result
-            misses a declared metric, or a value does not match its
+            If *output_names* contains an undeclared name, the assignment
+            violates the input contract or a parameter's domain, the backend
+            result misses a declared metric, or a value does not match its
             declared shape.
         """
         if self._backend is None:
@@ -207,6 +214,7 @@ class Problem:
             metrics = [m for m in metrics if m.name in requested]
         if not metrics:
             return {}
+        assignment = self._parameter_space.prepare(assignment)
         raw = self._backend.evaluate(assignment, output_names=[m.name for m in metrics])
         results: dict[str, Any] = {}
         for metric in metrics:

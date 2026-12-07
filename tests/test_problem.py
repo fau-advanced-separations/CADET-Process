@@ -392,14 +392,16 @@ def test_evaluate_batch_returns_one_result_per_assignment_in_order(
 def test_evaluate_batch_failing_row_does_not_abort_batch(yield_and_purity_space):
     class ExplodingBackend:
         def evaluate(self, assignment, output_names=None):
-            if assignment.get("explode"):
+            if assignment["v"] > 0.5:
                 raise RuntimeError("boom")
             return {"yield": [0.8, 0.9], "purity": 0.99}
 
+    parameter_space = ParameterSpace()
+    parameter_space.add_parameter(RangedParameter("v", float, lb=0.0, ub=1.0))
     problem = Problem(
-        metric_space=yield_and_purity_space, backend=ExplodingBackend()
+        parameter_space, yield_and_purity_space, backend=ExplodingBackend()
     )
-    results = problem.evaluate_batch([{}, {"explode": True}, {}])
+    results = problem.evaluate_batch([{"v": 0.2}, {"v": 0.8}, {"v": 0.2}])
     np.testing.assert_array_equal(results[0]["yield"], [0.8, 0.9])
     np.testing.assert_array_equal(results[2]["yield"], [0.8, 0.9])
     assert list(results[1]) == ["yield", "purity"]
@@ -618,3 +620,120 @@ def test_process_backend_keeps_case_identity():
     )
     for result in results:
         np.testing.assert_allclose(result["v"], [2.0, 1.0])
+
+
+# ── Assignment preparation ────────────────────────────────────────────────────
+
+
+class RecordingBackend:
+    """Backend recording every assignment it receives; returns constant output."""
+
+    def __init__(self):
+        self.received = []
+
+    def evaluate(self, assignment, output_names=None):
+        self.received.append(dict(assignment))
+        return {"out": 0.0}
+
+
+def test_every_backend_receives_the_prepared_assignment():
+    """A pipeline and another backend evaluate the same rounded point, and the
+    dependent value the pipeline writes follows from that point."""
+    model = Model()
+    parameter_space = ParameterSpace()
+    parameter_space.add_case(model)
+    v = RangedParameter("v", float, lb=0.0, ub=2.0, significant_digits=2)
+    w = RangedParameter("w", float, lb=0.0, ub=4.0)
+    parameter_space.add_parameter(v)
+    parameter_space.add_parameter(w, path="value")
+    parameter_space.add_dependency(w, [v], transform=lambda x: 2 * x)
+
+    pipeline = EvaluationPipeline(parameter_space)
+    pipeline.add_evaluator(lambda model: model.value, output_name="out")
+    metric_space = MetricSpace()
+    metric_space.add_metric(Metric("out"))
+    problem = Problem(parameter_space, metric_space, backend=pipeline)
+    recording = RecordingBackend()
+
+    assert problem.evaluate({"v": 1.234})["out"] == pytest.approx(2.4)
+    problem.with_evaluator(recording).evaluate({"v": 1.234})
+    assert recording.received == [{"v": 1.2}]
+    assert model.value == parameter_space.resolve(recording.received[0])["w"]
+
+
+def test_evaluate_rejects_value_outside_bounds_before_the_backend():
+    parameter_space = ParameterSpace()
+    parameter_space.add_parameter(RangedParameter("v", float, lb=0.0, ub=1.0))
+    metric_space = MetricSpace()
+    metric_space.add_metric(Metric("out"))
+    recording = RecordingBackend()
+    problem = Problem(parameter_space, metric_space, backend=recording)
+    with pytest.raises(ValueError, match="outside"):
+        problem.evaluate({"v": 1.5})
+    assert recording.received == []
+
+
+# ── Trial-point preparation (#51) ─────────────────────────────────────────────
+# Reproducers for points that reach evaluation today without being prepared.
+# Each fails on dev for the reason stated in its xfail marker.
+
+
+def _recording_problem(parameter):
+    """Problem over one parameter whose pipeline records every simulated value."""
+    model = Model()
+    parameter_space = ParameterSpace()
+    parameter_space.add_case(model)
+    parameter_space.add_parameter(parameter, path="value")
+    simulated = []
+
+    def simulate(model):
+        simulated.append(model.value)
+        return model.value
+
+    pipeline = EvaluationPipeline(parameter_space)
+    pipeline.add_evaluator(simulate, output_name="out")
+    metric_space = MetricSpace()
+    metric_space.add_metric(Metric("out"))
+    return Problem(parameter_space, metric_space, backend=pipeline), simulated
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#51: denormalizing the upper bound of a log parameter overshoots it "
+    "by round-off, and set_values rejects the result",
+)
+def test_evaluate_accepts_denormalized_upper_bound_of_log_parameter():
+    from CADETProcess.parameter_space import TransformedSpace
+
+    parameter = RangedParameter("v", float, lb=1.0, ub=10.0, normalization="log")
+    problem, simulated = _recording_problem(parameter)
+    transformed_space = TransformedSpace(problem.parameter_space)
+    x_num = transformed_space.denormalize(np.array([1.0]))
+    assert x_num[0] > 10.0  # 10.000000000000002: the overshoot this test is about
+
+    problem.evaluate(transformed_space.decode(x_num))
+    assert simulated == [10.0]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#51: rounding to significant digits moves 1.058 to 1.1, "
+    "across the upper bound 1.06, and set_values rejects it",
+)
+def test_evaluate_keeps_rounded_value_inside_bounds():
+    parameter = RangedParameter(
+        "v", float, lb=0.5, ub=1.06, significant_digits=2
+    )
+    problem, simulated = _recording_problem(parameter)
+    problem.evaluate({"v": 1.058})
+    assert 0.5 <= simulated[0] <= 1.06
+
+
+def test_proposals_rounding_to_one_value_share_the_cache():
+    parameter = RangedParameter(
+        "v", float, lb=0.0, ub=2.0, significant_digits=2
+    )
+    problem, simulated = _recording_problem(parameter)
+    problem.evaluate({"v": 1.0001})
+    problem.evaluate({"v": 1.0002})
+    assert simulated == [1.0]

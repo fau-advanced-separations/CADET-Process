@@ -478,6 +478,41 @@ def test_resolve_dependency_chain(space_with_column):
     assert space_with_column.resolve({"a": 3.0}) == {"a": 3.0, "b": 6.0, "c": 7.0}
 
 
+# ── prepare ───────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def space_rounded_with_dependent():
+    a = RangedParameter("a", float, lb=0.0, ub=10.0, significant_digits=2)
+    b = RangedParameter("b", float, lb=0.0, ub=10.0)
+    c = RangedParameter("c", float, lb=0.0, ub=10.0)
+    space = ParameterSpace()
+    for p in (a, b, c):
+        space.add_parameter(p)
+    space.add_dependency(c, [a], transform=lambda x: 2 * x)
+    return space
+
+
+def test_prepare_returns_rounded_independent_values(space_rounded_with_dependent):
+    prepared = space_rounded_with_dependent.prepare({"b": 1.2345, "a": 1.234})
+    assert prepared == {"a": 1.2, "b": 1.2345}
+
+
+def test_prepare_is_idempotent_and_keeps_dependent_values(
+    space_rounded_with_dependent,
+):
+    space = space_rounded_with_dependent
+    assignment = {"a": 1.234, "b": 1.0}
+    prepared = space.prepare(assignment)
+    assert space.prepare(prepared) == prepared
+    assert space.resolve(prepared) == space.resolve(assignment)
+
+
+def test_prepare_rejects_dependent_value_outside_bounds(space_rounded_with_dependent):
+    with pytest.raises(ValueError, match="'c'"):
+        space_rounded_with_dependent.prepare({"a": 6.0, "b": 1.0})
+
+
 # ── typed parameter subsets ──────────────────────────────────────────────────
 
 
