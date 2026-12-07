@@ -2428,11 +2428,6 @@ def test_model_refusal_scores_as_failed_candidate():
     np.testing.assert_equal(op.evaluate_objectives([1.1]), [np.inf])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="#51: an objective returning the wrong number of values is a bug "
-    "but is scored as a failed candidate",
-)
 def test_objective_with_wrong_number_of_values_raises():
     op = OptimizationProblem("count", use_diskcache=False)
     op.add_evaluation_object(EvaluationObject())
