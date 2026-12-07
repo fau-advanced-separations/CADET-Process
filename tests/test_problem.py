@@ -712,8 +712,8 @@ def test_evaluate_keeps_exception_of_dependency_inside_bounds():
 
 
 # ── Trial-point preparation (#51) ─────────────────────────────────────────────
-# Reproducers for points that reach evaluation today without being prepared.
-# Each fails on dev for the reason stated in its xfail marker.
+# What happens to each kind of proposed value is tabulated in
+# tests/parameter_space/test_value_preparation.py.
 
 
 def _recording_problem(parameter):
@@ -733,28 +733,6 @@ def _recording_problem(parameter):
     metric_space = MetricSpace()
     metric_space.add_metric(Metric("out"))
     return Problem(parameter_space, metric_space, backend=pipeline), simulated
-
-
-def test_evaluate_accepts_denormalized_upper_bound_of_log_parameter():
-    from CADETProcess.parameter_space import TransformedSpace
-
-    parameter = RangedParameter("v", float, lb=1.0, ub=10.0, normalization="log")
-    problem, simulated = _recording_problem(parameter)
-    transformed_space = TransformedSpace(problem.parameter_space)
-    x_num = transformed_space.denormalize(np.array([1.0]))
-    assert x_num[0] > 10.0  # 10.000000000000002: the overshoot this test is about
-
-    problem.evaluate(transformed_space.decode(x_num))
-    assert simulated == [10.0]
-
-
-def test_evaluate_keeps_rounded_value_inside_bounds():
-    parameter = RangedParameter(
-        "v", float, lb=0.5, ub=1.06, significant_digits=2
-    )
-    problem, simulated = _recording_problem(parameter)
-    problem.evaluate({"v": 1.058})
-    assert simulated == [1.0]
 
 
 def test_proposals_rounding_to_one_value_share_the_cache():
