@@ -15,6 +15,7 @@ import numbers
 from abc import ABC, abstractmethod
 from typing import Any, Literal, Optional
 
+from CADETProcess.numerics import round_to_significant_digits
 from CADETProcess.parameter_space.normalize import (
     AutoNormalizer,
     LinearNormalizer,
@@ -85,9 +86,9 @@ class RangedParameter(ParameterBase):
         Normalization scheme.  ``None`` means no normalization (identity).
         Requires finite bounds when set.
     significant_digits : int or None
-        When set, values are rounded to this many significant digits by
-        ``ParameterSpace.set_values`` before being written to the evaluation
-        object.
+        Resolution of the parameter: every evaluated value lies on the grid of
+        numbers with this many significant digits (see ``quantize``).  The
+        bounds must contain at least one grid value.
     """
 
     def __init__(
@@ -176,6 +177,16 @@ class RangedParameter(ParameterBase):
                 f"Parameter {self.name!r}: bounds of an int parameter must be "
                 f"whole numbers, got lb={lb}, ub={ub}."
             )
+        if (
+            self._significant_digits is not None
+            and math.isfinite(ub)
+            and _largest_grid_value_at_most(ub, self._significant_digits) < lb
+        ):
+            raise ValueError(
+                f"Parameter {self.name!r}: no value with "
+                f"{self._significant_digits} significant digits lies within "
+                f"[{lb}, {ub}]."
+            )
         normalizer = self._build_normalizer(lb, ub)
         self._lb = lb
         self._ub = ub
@@ -231,6 +242,25 @@ class RangedParameter(ParameterBase):
             )
         return self.parameter_type(value)
 
+    def quantize(self, value: float) -> float:
+        """Snap *value* onto the ``significant_digits`` grid, inside the bounds.
+
+        A value inside the bounds goes to the nearest grid value inside the
+        bounds: with ``ub=1.06`` and 2 digits, 1.058 becomes 1.0, not 1.1.  A
+        value outside the bounds is returned unrounded, so an excursion stays
+        visible to the caller instead of being pulled inside.  Without
+        ``significant_digits``, *value* is returned unchanged.
+        """
+        digits = self._significant_digits
+        if digits is None or not self.lb <= value <= self.ub:
+            return value
+        rounded = float(round_to_significant_digits(value, digits))
+        if rounded > self.ub:
+            return _largest_grid_value_at_most(self.ub, digits)
+        if rounded < self.lb:
+            return -_largest_grid_value_at_most(-self.lb, digits)
+        return rounded
+
     def normalize(self, value: float) -> float:
         """Map *value* from physical units to the normalized coordinate.
 
@@ -254,6 +284,21 @@ class RangedParameter(ParameterBase):
             f"parameter_type={self.parameter_type.__name__}, "
             f"lb={self.lb}, ub={self.ub})"
         )
+
+
+def _largest_grid_value_at_most(bound: float, digits: int) -> float:
+    """Return the largest number with *digits* significant digits <= *bound*."""
+    if bound == 0:
+        return 0.0
+    step = 10.0 ** (math.floor(math.log10(abs(bound))) - digits + 1)
+    k = math.floor(bound / step)
+    # The division can land just below a whole number when *bound* is itself
+    # a grid value; try the next one up first and keep it only if it fits.
+    for candidate_k in (k + 1, k):
+        candidate = float(round_to_significant_digits(candidate_k * step, digits))
+        if candidate <= bound:
+            return candidate
+    return float(round_to_significant_digits((k - 1) * step, digits))
 
 
 class ChoiceParameter(ParameterBase):

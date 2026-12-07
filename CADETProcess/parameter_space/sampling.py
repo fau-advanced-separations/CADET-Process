@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any, Optional
 import hopsy
 import numpy as np
 
-from CADETProcess.numerics import round_to_significant_digits
 from CADETProcess.parameter_space.parameters import RangedParameter
 from CADETProcess.parameter_space.transformed_space import TransformedSpace
 
@@ -143,10 +142,7 @@ class SamplerBase(ABC):
             assignment = ts.decode(row[:n_numeric], categorical_values)
 
             for p in numeric:
-                if p.significant_digits is not None:
-                    assignment[p.name] = float(
-                        round_to_significant_digits(assignment[p.name], p.significant_digits)
-                    )
+                assignment[p.name] = p.quantize(assignment[p.name])
 
             try:
                 all_values = space.resolve(assignment)
@@ -464,10 +460,7 @@ def chebyshev_center(space: ParameterSpace) -> dict[str, float | int]:
 
     assignment = TransformedSpace(space).decode(center)
     for p in space.independent_parameters:
-        if p.significant_digits is not None:
-            assignment[p.name] = float(
-                round_to_significant_digits(assignment[p.name], p.significant_digits)
-            )
+        assignment[p.name] = p.quantize(assignment[p.name])
 
     if dropped:
         all_values = space.resolve(assignment)

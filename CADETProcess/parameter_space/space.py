@@ -41,7 +41,6 @@ from typing import Any, Optional
 import numpy as np
 import numpy.typing as npt
 
-from CADETProcess.numerics import round_to_significant_digits
 from CADETProcess.parameter_space.constraints import (
     LinearConstraint,
     LinearEqualityConstraint,
@@ -385,9 +384,10 @@ class ParameterSpace:
         """Resolve a named independent assignment to the full parameter assignment.
 
         Dependent parameter values are computed from the independent values in
-        topological order.  Each value is rounded to its parameter's
-        ``significant_digits`` before any dependency consumes it, so the
-        resolved values satisfy the declared transforms.
+        topological order.  Each value is quantized onto its parameter's
+        ``significant_digits`` grid (``RangedParameter.quantize``) before any
+        dependency consumes it, so the resolved values satisfy the declared
+        transforms.
 
         Parameters
         ----------
@@ -465,7 +465,8 @@ class ParameterSpace:
     def prepare(self, assignment: Mapping[str, Any]) -> dict[str, Any]:
         """Return the independent values that an evaluation of *assignment* uses.
 
-        Rounds each value to its parameter's ``significant_digits``, resolves
+        Quantizes each value onto its parameter's ``significant_digits`` grid
+        (``RangedParameter.quantize``), resolves
         the dependent parameters and validates every value, independent and
         dependent, without writing anything.  The result is what
         ``set_values`` writes for the independent parameters, so a backend
@@ -501,9 +502,9 @@ class ParameterSpace:
 
     @staticmethod
     def _round(parameter: ParameterBase, value: Any) -> Any:
-        """Round *value* to the significant digits of *parameter*, if it has any."""
-        if isinstance(parameter, RangedParameter) and parameter.significant_digits is not None:
-            return float(round_to_significant_digits(value, parameter.significant_digits))
+        """Quantize *value* if *parameter* is a ``RangedParameter``."""
+        if isinstance(parameter, RangedParameter):
+            return parameter.quantize(value)
         return value
 
     # ── Constraints ───────────────────────────────────────────────────────────
