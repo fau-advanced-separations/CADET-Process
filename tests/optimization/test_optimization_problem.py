@@ -2510,3 +2510,19 @@ def test_single_value_objective_accepts_scalar_or_one_element(returned):
     assert np.shape(result) == (2,)
     np.testing.assert_allclose(result, [0.42, 0.42])
     np.testing.assert_allclose(op.evaluate_objectives([0.5]), [0.42, 0.42])
+
+
+def test_malformed_case_is_rejected_when_another_case_fails():
+    """A fallback for one case must not let another case's extra values in."""
+    cases = []
+
+    def objective(case):
+        if case is cases[0]:
+            raise CADETProcessError("solver failed")
+        return np.array([[1.0, 2.0]])
+
+    op, registered = _op_with_cases(2, objective)
+    cases.extend(registered)
+
+    with pytest.raises(ValueError, match="case 'case_1': expected shape"):
+        op.evaluate_objectives([0.5])

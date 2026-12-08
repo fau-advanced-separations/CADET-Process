@@ -346,11 +346,20 @@ class Problem:
         Failures keep per-case granularity so the optimizer layer can
         substitute fallbacks per case.
 
+        Each case's value must have exactly the metric's shape without the
+        case axis, with its axes and entries in the declared order.  Values
+        are never reshaped: equal sizes do not imply equal layouts.  A
+        permutation that preserves the shape, such as a transposed square
+        array or components in another order, cannot be detected and is the
+        evaluator's responsibility.
+
         Raises
         ------
         ValueError
-            If a declared case is not registered, a case is declared twice, or
-            *values* does not hold one entry per registered case.
+            If a declared case is not registered, a case is declared twice,
+            *values* does not hold one entry per registered case, or a
+            successful case's value cannot be converted to a float array or
+            does not have the declared shape, also when another case failed.
         """
         cases = self._parameter_space.cases
         if len(values) != len(cases):
@@ -372,15 +381,32 @@ class Problem:
                 f"Metric {metric.name!r}: a case is declared more than once."
             )
         selected = [values[i] for i in positions]
-        if any(isinstance(v, EvaluationFailure) for v in selected):
-            return selected
         case_axis = list(metric.coords).index("case")
         case_shape = metric.shape[:case_axis] + metric.shape[case_axis + 1:]
-        stacked = np.stack(
-            [np.asarray(v, dtype=float).reshape(case_shape) for v in selected],
-            axis=case_axis,
-        )
-        return metric.validate(stacked)
+        case_dims = tuple(d for d in metric.dims if d != "case")
+        arrays = []
+        for case, value in zip(metric.coords["case"], selected):
+            if isinstance(value, EvaluationFailure):
+                continue
+            try:
+                array = np.asarray(value, dtype=float)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Metric {metric.name!r}, case {str(case)!r}: value cannot "
+                    f"be converted to a float array: {exc}"
+                ) from exc
+            if array.shape != case_shape:
+                raise ValueError(
+                    f"Metric {metric.name!r}, case {str(case)!r}: expected "
+                    f"shape {case_shape} with dimensions {case_dims}, got "
+                    f"shape {array.shape}."
+                )
+            arrays.append(array)
+        # Successful cases are checked first, so a failed case cannot hide a
+        # malformed value from another case.
+        if len(arrays) < len(selected):
+            return selected
+        return metric.validate(np.stack(arrays, axis=case_axis))
 
     def __str__(self) -> str:
         """Return the problem name, falling back to the class name."""
