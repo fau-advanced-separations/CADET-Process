@@ -2382,7 +2382,8 @@ class OptimizationProblem(Problem):
                 raise ValueError(
                     f"Expected {n_per_case} values, got {len(result)}."
                 )
-            return result
+            # A single declared value is a scalar metric, shape ().
+            return result[0] if n_per_case == 1 else result
 
         return metric_node
 
