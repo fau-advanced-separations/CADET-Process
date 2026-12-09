@@ -1,5 +1,5 @@
 """
-Sampler strategies for ParameterSpace.
+Sampler strategies and full-factorial grids for ParameterSpace.
 
 SamplerBase defines the postprocessing contract (significant-digits snap, integer
 rounding via decode, categorical merge, dependency resolution, validation, and
@@ -12,15 +12,21 @@ declare via _sequential_candidates whether the row order carries structure.
 
 from __future__ import annotations
 
+import itertools
 import math
 import warnings
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 import hopsy
 import numpy as np
 
-from CADETProcess.parameter_space.parameters import RangedParameter
+from CADETProcess.parameter_space.parameters import (
+    ChoiceParameter,
+    ParameterBase,
+    RangedParameter,
+)
 from CADETProcess.parameter_space.transformed_space import TransformedSpace
 
 if TYPE_CHECKING:
@@ -112,12 +118,6 @@ class SamplerBase(ABC):
         ts = TransformedSpace(space)
         rng = np.random.default_rng(seed)
 
-        # All inequality constraints are re-checked on the resolved values:
-        # constraints referencing dependent parameters cannot be expressed in
-        # the independent-variable polytope, and the significant-digits snap
-        # and integer rounding perturb candidates after polytope enforcement.
-        inequality_constraints = space._linear_constraints
-
         order = (
             np.arange(pool_size)
             if self._sequential_candidates
@@ -139,28 +139,15 @@ class SamplerBase(ABC):
                     c.name: c.valid_values[int(rng.integers(len(c.valid_values)))]
                     for c in categorical
                 } or None
-            assignment = ts.decode(row[:n_numeric], categorical_values)
-
-            for p in numeric:
-                assignment[p.name] = p.quantize(assignment[p.name])
 
             try:
-                # A dependent value whose inputs lie outside their bounds is
-                # NaN and its transform is not called; validate rejects it.
-                all_values = space._resolve(assignment, outside="nan")
-                for p in space._parameters:
-                    p.validate(all_values[p.name])
+                result = _resolve_candidate(
+                    space, ts, row[:n_numeric], categorical_values, include_dependent
+                )
             except (TypeError, ValueError):
                 continue
 
-            if any(
-                sum(coeff * all_values[p.name] for p, coeff in zip(c.parameters, c.lhs))
-                > c.b
-                for c in inequality_constraints
-            ):
-                continue
-
-            results.append(all_values if include_dependent else assignment)
+            results.append(result)
             if len(results) == n:
                 break
 
@@ -186,6 +173,49 @@ class SamplerBase(ABC):
         holding unit-interval values; SamplerBase maps each value *u* to
         category index ``floor(u * n_categories)``.
         """
+
+
+def _resolve_candidate(
+    space: ParameterSpace,
+    ts: TransformedSpace,
+    x_num: np.ndarray,
+    categorical_values: dict[str, Any] | None,
+    include_dependent: bool,
+) -> dict[str, Any]:
+    """Turn one candidate into a validated named assignment.
+
+    Applies integer rounding (via decode), the significant-digits snap,
+    dependency resolution and validation, and checks every linear inequality
+    constraint on the resolved values: constraints referencing dependent
+    parameters cannot be expressed in the independent-variable polytope, and
+    the snap and the rounding perturb candidates after polytope enforcement.
+
+    Candidate order and the choice of categorical values are left to the
+    caller, since they are sampling policy.
+
+    Raises
+    ------
+    TypeError, ValueError
+        If the candidate is invalid or violates a linear inequality constraint.
+    """
+    assignment = ts.decode(x_num, categorical_values)
+
+    for p in space.independent_parameters:
+        if isinstance(p, RangedParameter):
+            assignment[p.name] = p.quantize(assignment[p.name])
+
+    # A dependent value whose inputs lie outside their bounds is NaN and its
+    # transform is not called; validate rejects it.
+    all_values = space._resolve(assignment, outside="nan")
+    for p in space._parameters:
+        p.validate(all_values[p.name])
+
+    for c in space._linear_constraints:
+        lhs = sum(coeff * all_values[p.name] for p, coeff in zip(c.parameters, c.lhs))
+        if lhs > c.b:
+            raise ValueError(f"Candidate violates a linear constraint ({lhs} > {c.b}).")
+
+    return all_values if include_dependent else assignment
 
 
 class HopsySampler(SamplerBase):
@@ -379,6 +409,133 @@ def _qmc_candidates(
     scaled = unit.copy()
     scaled[:, : len(numeric)] = lb + unit[:, : len(numeric)] * (ub - lb)
     return scaled
+
+
+def _full_factorial(
+    space: ParameterSpace,
+    levels: Mapping[str, int | Sequence[Any]],
+    include_dependent: bool = False,
+) -> list[dict[str, Any]]:
+    """Return every combination of per-parameter levels as named assignments.
+
+    Implements ``ParameterSpace.grid``; see there for the contract.  Each grid
+    point goes through the same postprocessing as a sampled candidate, but a
+    point that fails it raises instead of being skipped, so the grid is never
+    truncated.
+    """
+    if space._linear_constraints or space._linear_equality_constraints:
+        raise ValueError(
+            "A grid requires a box-bounded space with no linear constraints. "
+            "Use HopsySampler when linear constraints are present."
+        )
+
+    independent = space.independent_parameters
+    independent_names = {p.name for p in independent}
+    unknown = [name for name in levels if name not in independent_names]
+    if unknown:
+        raise ValueError(
+            f"Levels given for {unknown}, which are not independent parameters "
+            "of the space."
+        )
+    missing = [
+        p.name
+        for p in independent
+        if isinstance(p, RangedParameter) and p.name not in levels
+    ]
+    if missing:
+        raise ValueError(f"No levels given for numeric parameter(s) {missing}.")
+
+    axes = [_parameter_levels(p, levels.get(p.name)) for p in independent]
+    is_numeric = [isinstance(p, RangedParameter) for p in independent]
+    ts = TransformedSpace(space)
+
+    results = []
+    for point in itertools.product(*axes):
+        x_num = np.array([v for v, num in zip(point, is_numeric) if num], dtype=float)
+        categorical_values = {
+            p.name: v for p, v, num in zip(independent, point, is_numeric) if not num
+        } or None
+        try:
+            results.append(
+                _resolve_candidate(
+                    space, ts, x_num, categorical_values, include_dependent
+                )
+            )
+        except (TypeError, ValueError) as err:
+            named = {p.name: v for p, v in zip(independent, point)}
+            raise ValueError(f"Grid point {named} is infeasible: {err}") from err
+
+    return results
+
+
+def _parameter_levels(parameter: ParameterBase, spec: Any) -> list[Any]:
+    """Return the level values of one parameter in physical units."""
+    is_count = isinstance(spec, (int, np.integer)) and not isinstance(spec, bool)
+
+    if isinstance(parameter, ChoiceParameter):
+        if spec is None:
+            return list(parameter.valid_values)
+        if is_count:
+            raise ValueError(
+                f"Parameter {parameter.name!r}: a categorical parameter takes a "
+                "list of options, not a count."
+            )
+        return _explicit_levels(parameter, spec)
+
+    if is_count:
+        if spec < 1:
+            raise ValueError(
+                f"Parameter {parameter.name!r}: the number of levels must be at "
+                f"least 1, got {spec}."
+            )
+        if np.isinf(parameter.lb) or np.isinf(parameter.ub):
+            raise ValueError(
+                f"Parameter {parameter.name!r}: a count of levels needs finite "
+                "bounds; give explicit values instead."
+            )
+        # Spaced evenly in the normalized coordinate, so a log-normalized
+        # parameter gets log spacing; a single level sits at the midpoint.
+        lo = parameter.normalize(parameter.lb)
+        hi = parameter.normalize(parameter.ub)
+        coords = [(lo + hi) / 2] if spec == 1 else np.linspace(lo, hi, spec)
+        # denormalize can overshoot the bounds by round-off
+        values = [
+            min(max(float(parameter.denormalize(c)), parameter.lb), parameter.ub)
+            for c in coords
+        ]
+    else:
+        values = _explicit_levels(parameter, spec)
+
+    # Explicit values are rounded here too, so that values distinct as given
+    # but equal after rounding raise instead of giving duplicate grid points.
+    if parameter.parameter_type is int:
+        values = [int(np.round(v)) for v in values]
+    else:
+        values = [parameter.quantize(v) for v in values]
+
+    if len(set(values)) < len(values):
+        hint = (
+            "Request fewer levels or give explicit values."
+            if is_count
+            else "Give values that stay distinct after rounding."
+        )
+        raise ValueError(
+            f"Parameter {parameter.name!r}: {len(values)} levels collapse to "
+            f"{len(set(values))} distinct values ({values} after rounding). " + hint
+        )
+    return values
+
+
+def _explicit_levels(parameter: ParameterBase, spec: Any) -> list[Any]:
+    """Validate an explicit list of level values."""
+    if isinstance(spec, str) or not isinstance(spec, Sequence | np.ndarray):
+        raise TypeError(
+            f"Parameter {parameter.name!r}: levels must be a count or a "
+            f"sequence of values, got {spec!r}."
+        )
+    if len(spec) == 0:
+        raise ValueError(f"Parameter {parameter.name!r}: levels must not be empty.")
+    return [parameter.validate(v) for v in spec]
 
 
 def chebyshev_center(space: ParameterSpace) -> dict[str, float | int]:
