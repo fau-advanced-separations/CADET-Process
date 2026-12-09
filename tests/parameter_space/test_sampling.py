@@ -716,3 +716,177 @@ def test_sample_unseeded_calls_differ(column):
     s1 = space.sample(3, pool_size=200)
     s2 = space.sample(3, pool_size=200)
     assert s1 != s2
+
+
+# ── grid ──────────────────────────────────────────────────────────────────────
+
+
+def test_grid_is_full_factorial_with_first_parameter_slowest(column):
+    space = _space_2d(column)
+    points = space.grid({"length": 2, "diameter": 3})
+    assert [(p["length"], p["diameter"]) for p in points] == [
+        (0.0, 0.0), (0.0, 1.0), (0.0, 2.0),
+        (5.0, 0.0), (5.0, 1.0), (5.0, 2.0),
+    ]
+
+
+def test_grid_count_follows_log_normalization(column):
+    space = ParameterSpace()
+    space.add_case(column)
+    space.add_parameter(
+        RangedParameter("ncol", int, lb=10, ub=10_000, normalization="log"),
+        path="length",
+    )
+    points = space.grid({"ncol": 4})
+    assert [p["ncol"] for p in points] == [10, 100, 1000, 10_000]
+    assert all(type(p["ncol"]) is int for p in points)
+
+
+def test_grid_single_level_is_normalized_midpoint(column):
+    space = ParameterSpace()
+    space.add_case(column)
+    space.add_parameter(
+        RangedParameter("length", float, lb=1.0, ub=100.0, normalization="log"),
+        path="length",
+    )
+    (point,) = space.grid({"length": 1})
+    assert point["length"] == pytest.approx(10.0)
+
+
+def test_grid_uses_explicit_values(column):
+    space = _space_2d(column)
+    points = space.grid({"length": [0.5, 4.0], "diameter": 1})
+    assert [(p["length"], p["diameter"]) for p in points] == [(0.5, 1.0), (4.0, 1.0)]
+
+
+def test_grid_categorical_takes_all_options_by_default(column):
+    space = _space_1d(column)
+    space.add_parameter(ChoiceParameter("mode", ["gradient", "isocratic"]))
+    points = space.grid({"length": [2.0]})
+    assert [p["mode"] for p in points] == ["gradient", "isocratic"]
+
+
+def test_grid_categorical_accepts_subset_of_options(column):
+    space = _space_1d(column)
+    space.add_parameter(ChoiceParameter("mode", ["gradient", "isocratic", "step"]))
+    points = space.grid({"length": [2.0], "mode": ["step"]})
+    assert [p["mode"] for p in points] == ["step"]
+
+
+def test_grid_include_dependent_resolves_dependent_values(column):
+    space = ParameterSpace()
+    space.add_case(column)
+    a = RangedParameter("a", float, lb=0.0, ub=5.0)
+    b = RangedParameter("b", float, lb=0.0, ub=10.0)
+    space.add_parameter(a, path="length")
+    space.add_parameter(b, path="diameter")
+    space.add_dependency(b, [a], transform=lambda x: x * 2)
+    points = space.grid({"a": 3}, include_dependent=True)
+    assert [(p["a"], p["b"]) for p in points] == [(0.0, 0.0), (2.5, 5.0), (5.0, 10.0)]
+
+
+def test_grid_raises_on_infeasible_dependent_value(column):
+    # b = 3 * a exceeds b.ub = 6 at a = 5; the point must not be dropped
+    space = ParameterSpace()
+    space.add_case(column)
+    a = RangedParameter("a", float, lb=0.0, ub=5.0)
+    b = RangedParameter("b", float, lb=0.0, ub=6.0)
+    space.add_parameter(a, path="length")
+    space.add_parameter(b, path="diameter")
+    space.add_dependency(b, [a], transform=lambda x: x * 3)
+    with pytest.raises(ValueError, match="infeasible"):
+        space.grid({"a": 2})
+
+
+def test_grid_raises_when_integer_levels_collapse(column):
+    space = ParameterSpace()
+    space.add_case(column)
+    space.add_parameter(RangedParameter("n", int, lb=1, ub=3), path="length")
+    assert [p["n"] for p in space.grid({"n": 3})] == [1, 2, 3]
+    with pytest.raises(ValueError, match="collapse"):
+        space.grid({"n": 4})
+
+
+def _space_significant_digits(column):
+    space = ParameterSpace()
+    space.add_case(column)
+    space.add_parameter(
+        RangedParameter("length", float, lb=0.1, ub=0.9, significant_digits=2),
+        path="length",
+    )
+    return space
+
+
+def test_grid_snaps_explicit_values_to_significant_digits(column):
+    space = _space_significant_digits(column)
+    points = space.grid({"length": [0.211, 0.256]})
+    assert [p["length"] for p in points] == [0.21, 0.26]
+
+
+@pytest.mark.parametrize(
+    ("levels", "expected"),
+    [(3, [0.1, 0.58, 1.0]), ([1.06], [1.0])],
+    ids=["count", "explicit"],
+)
+def test_grid_keeps_rounded_levels_inside_bounds(column, levels, expected):
+    # Plain rounding to 2 digits takes the upper bound 1.06 to 1.1.
+    space = ParameterSpace()
+    space.add_case(column)
+    space.add_parameter(
+        RangedParameter("length", float, lb=0.1, ub=1.06, significant_digits=2),
+        path="length",
+    )
+    assert [p["length"] for p in space.grid({"length": levels})] == expected
+
+
+@pytest.mark.parametrize(
+    "values", [[0.211, 0.212], [0.3, 0.3]], ids=["after_snap", "as_given"]
+)
+def test_grid_raises_when_explicit_levels_collapse(column, values):
+    space = _space_significant_digits(column)
+    with pytest.raises(ValueError, match="collapse"):
+        space.grid({"length": values})
+
+
+def test_grid_raises_on_linear_constraints(column):
+    space = _space_2d(column)
+    p1, p2 = space.independent_parameters
+    space.add_linear_constraint(LinearConstraint([p1, p2], lhs=[1.0, 1.0], b=4.0))
+    with pytest.raises(ValueError, match="linear constraints"):
+        space.grid({"length": 2, "diameter": 2})
+
+
+@pytest.mark.parametrize(
+    ("levels", "error", "match"),
+    [
+        ({"length": 2}, ValueError, "No levels given"),
+        ({"length": 2, "diameter": 2, "volume": 2}, ValueError, "not independent"),
+        ({"length": 0, "diameter": 2}, ValueError, "at least 1"),
+        ({"length": [6.0], "diameter": 2}, ValueError, "outside"),
+        ({"length": [], "diameter": 2}, ValueError, "must not be empty"),
+        ({"length": 2.5, "diameter": 2}, TypeError, "count or a sequence"),
+    ],
+)
+def test_grid_rejects_invalid_levels(column, levels, error, match):
+    space = _space_2d(column)
+    with pytest.raises(error, match=match):
+        space.grid(levels)
+
+
+def test_grid_rejects_count_for_categorical(column):
+    space = _space_1d(column)
+    space.add_parameter(ChoiceParameter("mode", ["gradient", "isocratic"]))
+    with pytest.raises(ValueError, match="list of options"):
+        space.grid({"length": [2.0], "mode": 2})
+
+
+def test_grid_rejects_dependent_parameter_in_levels(column):
+    space = ParameterSpace()
+    space.add_case(column)
+    a = RangedParameter("a", float, lb=0.0, ub=5.0)
+    b = RangedParameter("b", float, lb=0.0, ub=10.0)
+    space.add_parameter(a, path="length")
+    space.add_parameter(b, path="diameter")
+    space.add_dependency(b, [a], transform=lambda x: x * 2)
+    with pytest.raises(ValueError, match="not independent"):
+        space.grid({"a": 2, "b": 2})
