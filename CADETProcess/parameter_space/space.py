@@ -35,7 +35,7 @@ when transformed constraint matrices are assembled by ``TransformedSpace``; see
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Optional
 
 import numpy as np
@@ -1078,6 +1078,52 @@ class ParameterSpace:
         return HopsySampler(pool_size=pool_size).sample(
             self, n, seed=seed, include_dependent=include_dependent
         )
+
+    def grid(
+        self,
+        levels: Mapping[str, int | Sequence[Any]],
+        include_dependent: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Return every combination of per-parameter levels (a full-factorial grid).
+
+        A level is one value of a parameter on the grid.  For each numeric
+        parameter, *levels* gives either a count, spaced evenly in the
+        parameter's normalized coordinate (a log-normalized parameter gets
+        log spacing, a count of one gives the normalized midpoint), or an
+        explicit list of physical values.  A categorical parameter takes all
+        its options unless *levels* lists a subset.
+
+        The size of the grid is the product of the per-parameter level counts.
+        Points are ordered by parameter registration order, the first
+        parameter varying slowest.  Each point is postprocessed like a sample
+        (integer rounding, significant-digits snap, dependency resolution,
+        validation); a point that fails raises, so the grid is never truncated.
+
+        Parameters
+        ----------
+        levels : Mapping[str, int | Sequence]
+            Count or explicit values per independent parameter.  Every numeric
+            independent parameter must be listed.
+        include_dependent : bool
+            When True each assignment includes resolved dependent parameters.
+
+        Returns
+        -------
+        list[dict]
+            Named assignments, each ordered by registration.
+
+        Raises
+        ------
+        ValueError
+            If the space has linear constraints, if *levels* names a parameter
+            that is not independent or misses a numeric one, if a count is
+            given for a categorical parameter or for an unbounded one, if
+            levels collapse after rounding, or if an explicit value or a grid
+            point is invalid.
+        """
+        from CADETProcess.parameter_space.sampling import _full_factorial
+
+        return _full_factorial(self, levels, include_dependent=include_dependent)
 
     def __repr__(self) -> str:
         """Return a readable representation."""
