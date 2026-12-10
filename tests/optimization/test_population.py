@@ -551,6 +551,33 @@ def test_pareto_front_exact_duplicate_not_added(objective_space):
     assert len(new) == 0
 
 
+def _tied_front(objective_space, similarity_tol):
+    """Front fed two designs, x = -1 and x = -2, that tie exactly on f."""
+    front = ParetoFront(similarity_tol=similarity_tol, metric_space=objective_space)
+    front.update_population(
+        Population(
+            X={"x": [-1.0, -2.0]}, metrics={"f": [-3.0, -3.0]},
+            metric_space=objective_space,
+        )
+    )
+    return front
+
+
+def test_pareto_front_keeps_designs_tied_on_objectives(objective_space):
+    """Neither of two designs with equal objectives beats the other, so both
+    are on the front."""
+    front = _tied_front(objective_space, similarity_tol=0)
+    np.testing.assert_array_equal(front.x.ravel(), [-1.0, -2.0])
+
+
+def test_pareto_front_similarity_keeps_distinct_tied_designs(objective_space):
+    """Similarity filtering removes near-identical designs, not different
+    designs that happen to tie on the objective."""
+    front = _tied_front(objective_space, similarity_tol=1e-1)
+    front.remove_similar()
+    np.testing.assert_array_equal(front.x.ravel(), [-1.0, -2.0])
+
+
 def test_pareto_front_infeasible_fallback(constrained_space):
     """With only infeasible candidates, the least infeasible ones are kept."""
     front = ParetoFront(similarity_tol=0, metric_space=constrained_space)
