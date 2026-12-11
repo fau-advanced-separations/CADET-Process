@@ -10,6 +10,8 @@ The steps a proposal passes through are listed in the parameter space guide,
 section "From a Proposed Point to a Written Value".
 """
 
+import itertools
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -23,6 +25,7 @@ class Model(Structure):
 
     value = Float(default=0.0)
     other = Float(default=0.0)
+    third = Float(default=0.0)
     porosity = RangedFloat(lb=0, ub=1, default=0.5)
 
 
@@ -39,8 +42,24 @@ class Row:
     written: float | None  # value the model receives; None when not evaluated
     recorded: list
     normalized: bool = False
-    dependent: dict | None = field(default=None)
+    # Derived variables by name: path, bounds, inputs and transform.
+    dependents: dict = field(default_factory=dict)
     path: str = "value"
+
+
+# Besides evaluate_objectives, every OptimizationProblem method that resolves a
+# proposed point through its own resolution helper; the nonlinear-constraint,
+# meta-score and callback evaluations share evaluate_objectives' path.
+OTHER_ENTRY_POINTS = [
+    "get_dependent_values",
+    "check_individual",
+    "evaluate_bounds",
+    "check_bounds",
+    "evaluate_linear_constraints",
+    "check_linear_constraints",
+    "evaluate_linear_equality_constraints",
+    "check_linear_equality_constraints",
+]
 
 
 ROWS = {
@@ -90,8 +109,22 @@ ROWS = {
     "dependent value outside its bounds": Row(
         # d = 2 * x with d in [0, 3]: x = 1.8 is inside, d = 3.6 is not.
         variable=dict(lb=0.0, ub=2.0),
-        dependent=dict(lb=0.0, ub=3.0, transform=lambda x: 2 * x),
+        dependents={"d": dict(
+            path="other", lb=0.0, ub=3.0, inputs=["x"], transform=lambda x: 2 * x
+        )},
         proposal=[1.8], outcome=FAILED, written=None, recorded=[1.8, 3.6],
+    ),
+    "dependency undefined for a value outside its bounds, deep in a chain": Row(
+        # y = x - 1 and z = sqrt(y), both in [0, 2]: x = 0.5 gives y = -0.5,
+        # which must neither reach sqrt nor crash recording; z records as NaN.
+        variable=dict(lb=0.1, ub=2.0),
+        dependents={
+            "y": dict(path="other", lb=0.0, ub=2.0, inputs=["x"],
+                      transform=lambda x: x - 1.0),
+            "z": dict(path="third", lb=0.0, ub=2.0, inputs=["y"],
+                      transform=math.sqrt),
+        },
+        proposal=[0.5], outcome=FAILED, written=None, recorded=[0.5, -0.5, np.nan],
     ),
 }
 
@@ -101,11 +134,15 @@ def _problem(row: Row) -> tuple[OptimizationProblem, list]:
     problem = OptimizationProblem("preparation", use_diskcache=False)
     problem.add_evaluation_object(Model())
     problem.add_variable("x", parameter_path=row.path, **row.variable)
-    if row.dependent is not None:
-        dependent = dict(row.dependent)
-        transform = dependent.pop("transform")
-        problem.add_variable("d", parameter_path="other", **dependent)
-        problem.add_variable_dependency("d", ["x"], transform=transform)
+    for name, dependent in row.dependents.items():
+        problem.add_variable(
+            name, parameter_path=dependent["path"],
+            lb=dependent["lb"], ub=dependent["ub"],
+        )
+    for name, dependent in row.dependents.items():
+        problem.add_variable_dependency(
+            name, dependent["inputs"], transform=dependent["transform"]
+        )
     written = []
 
     def objective(model):
@@ -132,6 +169,15 @@ def test_proposed_value(row: Row):
     np.testing.assert_array_equal(recorded, row.recorded)
 
 
+@pytest.mark.parametrize("method", OTHER_ENTRY_POINTS)
+@pytest.mark.parametrize("row", ROWS.values(), ids=ROWS.keys())
+def test_proposed_value_through_every_entry_point(row: Row, method: str):
+    """Every method that resolves a proposal accepts every kind of proposal."""
+    problem, _ = _problem(row)
+    x = problem.untransform(row.proposal) if row.normalized else row.proposal
+    getattr(problem, method)(x)
+
+
 def test_refused_write_does_not_affect_the_next_evaluation():
     """A refusal can leave earlier values of the same candidate written; the
     next candidate writes every value again, so it sees none of them."""
@@ -143,3 +189,259 @@ def test_refused_write_does_not_affect_the_next_evaluation():
 
     assert problem.evaluate_objectives([7.0, 1.1]) == [np.inf]
     assert problem.evaluate_objectives([2.0, 0.5]) == [2.5]
+
+
+# ── Outcome contract over many proposals ─────────────────────────────────────
+#
+# The table above fixes what happens to each kind of proposal.  The test below
+# does not predict outcomes; it checks, for many proposals per setup, the rule
+# every outcome must satisfy: a candidate is either evaluated with every value
+# written inside its bounds, or fails as a candidate with nothing written.  No
+# dependency transform ever receives a value outside its bounds, and a
+# proposal whose values all lie clearly inside the bounds is evaluated.
+
+
+class Fields(Structure):
+    """Model with unbounded fields and a field with a physical range."""
+
+    a = Float(default=0.0)
+    b = Float(default=0.0)
+    c = Float(default=0.0)
+    porosity = RangedFloat(lb=0, ub=1, default=0.5)
+
+
+MODEL_LIMITS = {"porosity": (0.0, 1.0)}
+
+
+@dataclass
+class Setup:
+    """Variables (name: ``add_variable`` keywords) and their dependencies."""
+
+    variables: dict
+    dependencies: dict = field(default_factory=dict)  # name: (inputs, transform)
+    normalized: bool = False
+
+
+SETUPS = {
+    "plain": Setup(variables={"x": dict(parameter_path="a", lb=0.0, ub=2.0)}),
+    "log, normalized": Setup(
+        variables={"x": dict(parameter_path="a", lb=1.0, ub=10.0, normalization="log")},
+        normalized=True,
+    ),
+    "significant digits": Setup(
+        variables={
+            "x": dict(parameter_path="a", lb=0.5, ub=1.06, significant_digits=2)
+        },
+    ),
+    "integer": Setup(
+        variables={"x": dict(parameter_path="a", lb=0, ub=10, parameter_type=int)},
+    ),
+    "search range wider than the model's": Setup(
+        variables={"x": dict(parameter_path="porosity", lb=0.2, ub=1.2)},
+    ),
+    "dependency undefined outside the bounds": Setup(
+        variables={
+            "x": dict(parameter_path="a", lb=1.0, ub=3.0),
+            "y": dict(parameter_path="b", lb=0.0, ub=1.0),
+        },
+        dependencies={"y": (["x"], lambda x: math.sqrt(x - 1.0))},
+    ),
+    "two-level chain": Setup(
+        variables={
+            "x": dict(parameter_path="a", lb=0.1, ub=2.0),
+            "y": dict(parameter_path="b", lb=0.0, ub=2.0),
+            "z": dict(parameter_path="c", lb=0.0, ub=2.0),
+        },
+        dependencies={
+            "y": (["x"], lambda x: x - 1.0),
+            "z": (["y"], math.sqrt),
+        },
+    ),
+    "dependency with two inputs": Setup(
+        variables={
+            "x": dict(parameter_path="a", lb=0.0, ub=1.0),
+            "w": dict(parameter_path="b", lb=0.0, ub=1.0),
+            "y": dict(parameter_path="c", lb=0.0, ub=1.5),
+        },
+        dependencies={"y": (["x", "w"], lambda x, w: math.sqrt(x) + math.sqrt(w))},
+    ),
+}
+
+N_RANDOM = 200
+CLEARLY_INSIDE = 1e-6  # relative to the bound range
+
+
+def _independent(setup: Setup) -> list[str]:
+    return [n for n in setup.variables if n not in setup.dependencies]
+
+
+def _levels(setup: Setup) -> dict[str, int]:
+    """Dependency level per variable: 0 for independent, 1 + deepest input."""
+    levels = {name: 0 for name in _independent(setup)}
+    while len(levels) < len(setup.variables):
+        for name, (inputs, _) in setup.dependencies.items():
+            if name not in levels and all(i in levels for i in inputs):
+                levels[name] = 1 + max(levels[i] for i in inputs)
+    return levels
+
+
+def _proposals(setup: Setup, rng: np.random.Generator) -> list[tuple]:
+    """Every combination of edge values, then seeded random proposals."""
+    per_variable = []
+    for name in _independent(setup):
+        kwargs = setup.variables[name]
+        lb, ub = (0.0, 1.0) if setup.normalized else (kwargs["lb"], kwargs["ub"])
+        span = ub - lb
+        per_variable.append([
+            lb, ub,
+            np.nextafter(lb, -np.inf), np.nextafter(ub, np.inf),
+            lb - 0.5e-9 * span, ub + 0.5e-9 * span,  # within the round-off margin
+            lb - 2e-9 * span, ub + 2e-9 * span,  # just beyond it
+            lb - 0.5 * span, ub + 0.5 * span,
+            lb + 0.5 * span,
+        ])
+    edges = list(itertools.product(*per_variable))
+    low = np.array([p[-3] for p in per_variable])
+    high = np.array([p[-2] for p in per_variable])
+    random = [tuple(row) for row in rng.uniform(low, high, (N_RANDOM, len(low)))]
+    return list(dict.fromkeys(edges + random))
+
+
+def _physical(setup: Setup, name: str, value: float) -> float:
+    """Proposed value in physical units, computed without the code under test."""
+    if not setup.normalized:
+        return value
+    kwargs = setup.variables[name]
+    assert kwargs.get("normalization") == "log"
+    return kwargs["lb"] * (kwargs["ub"] / kwargs["lb"]) ** value
+
+
+def _clearly_inside(setup: Setup, proposal: tuple) -> bool:
+    """Whether every value, derived ones included, lies clearly inside its bounds."""
+
+    def inside(name: str, value: float) -> bool:
+        kwargs = setup.variables[name]
+        lb, ub = MODEL_LIMITS.get(kwargs["parameter_path"], (-np.inf, np.inf))
+        lb, ub = max(lb, kwargs["lb"]), min(ub, kwargs["ub"])
+        margin = CLEARLY_INSIDE * (ub - lb)
+        return lb + margin < value < ub - margin
+
+    values = {
+        name: _physical(setup, name, value)
+        for name, value in zip(_independent(setup), proposal)
+    }
+    if not all(inside(n, v) for n, v in values.items()):
+        return False
+    levels = _levels(setup)
+    for name in sorted(setup.dependencies, key=levels.get):
+        inputs, transform = setup.dependencies[name]
+        values[name] = transform(*(values[i] for i in inputs))
+        if not inside(name, values[name]):
+            return False
+    return True
+
+
+def _contract_problem(setup: Setup) -> tuple[OptimizationProblem, dict, list]:
+    """Problem whose objective logs writes and whose transforms log bad inputs."""
+    problem = OptimizationProblem("contract", use_diskcache=False)
+    problem.add_evaluation_object(Fields())
+    for name, kwargs in setup.variables.items():
+        problem.add_variable(name, **kwargs)
+
+    levels = _levels(setup)
+    bad_inputs = []
+
+    def guarded(name, inputs, transform):
+        def wrapper(*values):
+            for i, v in zip(inputs, values):
+                lb, ub = setup.variables[i]["lb"], setup.variables[i]["ub"]
+                if not lb <= v <= ub:
+                    bad_inputs.append(
+                        f"level-{levels[name]} transform for {name!r} received "
+                        f"{i}={v!r} outside [{lb}, {ub}]"
+                    )
+            return transform(*values)
+
+        return wrapper
+
+    for name, (inputs, transform) in setup.dependencies.items():
+        problem.add_variable_dependency(
+            name, inputs, transform=guarded(name, inputs, transform)
+        )
+
+    written = {}
+
+    def objective(model):
+        for kwargs in setup.variables.values():
+            path = kwargs["parameter_path"]
+            written[path] = getattr(model, path)
+        return 0.0
+
+    problem.add_objective(objective)
+    return problem, written, bad_inputs
+
+
+def _violations(setup: Setup, proposal: tuple) -> tuple[str, list[str]]:
+    """Run one proposal; return its outcome and every broken rule."""
+    problem, written, bad_inputs = _contract_problem(setup)
+    raised = []
+    for method in OTHER_ENTRY_POINTS:
+        x = list(proposal)
+        if setup.normalized:
+            x = problem.untransform(x)
+        try:
+            getattr(problem, method)(x)
+        except Exception as exc:
+            raised.append(f"{method} raised {type(exc).__name__}: {exc}")
+    try:
+        f = problem.evaluate_objectives(list(proposal), untransform=setup.normalized)
+    except Exception as exc:
+        return "raised", [*bad_inputs, *raised, f"raised {type(exc).__name__}: {exc}"]
+
+    broken = []
+    if f == [np.inf]:
+        if written:
+            broken.append(f"failed candidate wrote {written}")
+        if _clearly_inside(setup, proposal):
+            broken.append("failed although every value is clearly inside its bounds")
+        # Optimizers record failed candidates too; recording must not raise.
+        try:
+            problem.get_dependent_values(list(proposal), untransform=setup.normalized)
+        except Exception as exc:
+            broken.append(f"recording raised {type(exc).__name__}: {exc}")
+        return "failed", [*bad_inputs, *raised, *broken]
+    if f != [0.0]:
+        return "other", [*bad_inputs, *raised, *broken, f"objective returned {f}"]
+
+    for name, kwargs in setup.variables.items():
+        path = kwargs["parameter_path"]
+        value = written[path]
+        lb, ub = MODEL_LIMITS.get(path, (-np.inf, np.inf))
+        lb, ub = max(lb, kwargs["lb"]), min(ub, kwargs["ub"])
+        if not lb <= value <= ub:
+            broken.append(f"wrote {path}={value!r} for {name!r} outside [{lb}, {ub}]")
+    recorded = problem.get_dependent_values(
+        list(proposal), untransform=setup.normalized
+    )
+    expected = [written[kw["parameter_path"]] for kw in setup.variables.values()]
+    if not np.array_equal(recorded, expected):
+        broken.append(f"recorded {list(recorded)}, wrote {expected}")
+    return "evaluated", [*bad_inputs, *raised, *broken]
+
+
+@pytest.mark.parametrize("setup", SETUPS.values(), ids=SETUPS.keys())
+def test_every_proposal_is_evaluated_inside_the_bounds_or_fails(setup: Setup):
+    rng = np.random.default_rng(20261211)
+    outcomes = []
+    failures = []
+    for proposal in _proposals(setup, rng):
+        outcome, broken = _violations(setup, proposal)
+        outcomes.append(outcome)
+        failures += [f"proposal {list(proposal)}: {msg}" for msg in broken]
+
+    assert not failures, (
+        f"{len(failures)} broken rule(s), first ten:\n" + "\n".join(failures[:10])
+    )
+    # Guard against a vacuous pass: both outcomes occur in every setup.
+    assert "evaluated" in outcomes
+    assert "failed" in outcomes
