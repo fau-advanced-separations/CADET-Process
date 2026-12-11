@@ -210,6 +210,83 @@ def test_normalizer_bounds_are_read_only(attribute):
     assert p.normalize(10.0) == pytest.approx(1.0)
 
 
+# ── RangedParameter: quantize ─────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "lb, ub, value, expected",
+    [
+        (0.5, 2.0, 1.234, 1.2),  # inside, ordinary rounding
+        (0.5, 1.06, 1.058, 1.0),  # rounding would cross ub
+        (0.5, 0.995, 0.9949, 0.99),  # crossing ub at a decade boundary
+        (0.943, 2.0, 0.944, 0.95),  # rounding would cross lb
+        (-2.0, -0.943, -0.944, -0.95),  # negative values, crossing ub
+        (0.0, 1.0, 0.0, 0.0),
+        (0.5, 1.1, 1.1, 1.1),  # bound on the grid
+    ],
+)
+def test_quantize_snaps_inside_values_to_the_grid_inside_bounds(lb, ub, value, expected):
+    parameter = RangedParameter("p", lb=lb, ub=ub, significant_digits=2)
+    assert parameter.quantize(value) == expected
+
+
+def test_quantize_leaves_values_outside_bounds_unrounded():
+    parameter = RangedParameter("p", lb=0.5, ub=1.06, significant_digits=2)
+    assert parameter.quantize(1.333) == 1.333
+    assert parameter.quantize(0.4444) == 0.4444
+
+
+def test_quantize_without_significant_digits_is_identity():
+    parameter = RangedParameter("p", lb=0.0, ub=2.0)
+    assert parameter.quantize(1.23456) == 1.23456
+
+
+def test_clip_round_off_moves_round_off_overshoot_onto_the_bound():
+    parameter = RangedParameter("p", lb=1.0, ub=10.0)
+    assert parameter.clip_round_off(np.nextafter(10.0, 11.0)) == 10.0
+    assert parameter.clip_round_off(1.0 - 1e-12) == 1.0
+    assert parameter.clip_round_off(5.0) == 5.0
+
+
+def test_clip_round_off_leaves_larger_overshoot_unchanged():
+    parameter = RangedParameter("p", lb=1.0, ub=10.0)
+    assert parameter.clip_round_off(10.0 + 1e-6) == 10.0 + 1e-6
+
+
+def test_clip_round_off_measures_against_the_bound_for_infinite_range():
+    parameter = RangedParameter("p", lb=1000.0)
+    assert parameter.clip_round_off(1000.0 - 1e-8) == 1000.0
+    assert parameter.clip_round_off(1000.0 - 1e-3) == 1000.0 - 1e-3
+
+
+def test_clip_round_off_on_a_log_scale_is_relative_to_the_value():
+    """Over many decades the physical range dwarfs a small lower bound; round-off
+    there is relative to the bound, so half of it is a real excursion."""
+    parameter = RangedParameter("k", lb=1e-6, ub=1e3, normalization="log")
+    assert parameter.clip_round_off(1e-6 * (1 - 1e-15)) == 1e-6
+    assert parameter.clip_round_off(1e3 * (1 + 1e-15)) == 1e3
+    assert parameter.clip_round_off(5e-7) == 5e-7
+    assert parameter.clip_round_off(-1.0) == -1.0
+
+
+def test_quantize_does_not_clip():
+    parameter = RangedParameter("p", lb=1.0, ub=10.0, significant_digits=2)
+    overshoot = np.nextafter(10.0, 11.0)
+    assert parameter.quantize(overshoot) == overshoot
+
+
+def test_bounds_without_grid_value_raise_at_construction():
+    with pytest.raises(ValueError, match="no value with 2 significant digits"):
+        RangedParameter("p", lb=1.041, ub=1.049, significant_digits=2)
+
+
+def test_bounds_without_grid_value_raise_when_changed():
+    parameter = RangedParameter("p", lb=1.041, ub=2.0, significant_digits=2)
+    with pytest.raises(ValueError, match="no value with 2 significant digits"):
+        parameter.ub = 1.049
+    assert parameter.ub == 2.0
+
+
 # ── ChoiceParameter ───────────────────────────────────────────────────────────
 
 

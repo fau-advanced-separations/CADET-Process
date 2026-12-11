@@ -26,7 +26,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from CADETProcess import plotting
-from CADETProcess.numerics import round_to_significant_digits
 
 
 class NormalizerBase(ABC):
@@ -128,34 +127,25 @@ class NormalizerBase(ABC):
     def _normalize(self, x: float | np.ndarray) -> float | np.ndarray:
         pass
 
-    def denormalize(
-        self,
-        x: float | np.ndarray,
-        significant_digits: Optional[int] = None,
-    ) -> float | np.ndarray:
+    def denormalize(self, x: float | np.ndarray) -> float | np.ndarray:
         """Denormalize output values back to the input space.
 
         Parameters
         ----------
         x : float or np.ndarray
             Output parameter values in the normalized space.
-        significant_digits : int, optional
-            Round to this many significant digits. If None, no rounding.
 
         Returns
         -------
         float or np.ndarray
             Denormalized parameter values.
         """
-        x_ = round_to_significant_digits(x, digits=significant_digits)
-
         if not self.allow_extended_output and not np.all(
-            (self.lb <= x_) & (x_ <= self.ub)
+            (self.lb <= x) & (x <= self.ub)
         ):
             raise ValueError("Value exceeds output bounds.")
 
-        x_ = self._denormalize(x_)
-        x_ = round_to_significant_digits(x_, digits=significant_digits)
+        x_ = self._denormalize(x)
 
         if not self.allow_extended_input and not np.all(
             (self.lb_input <= x_) & (x_ <= self.ub_input)

@@ -152,6 +152,12 @@ class Problem:
     ) -> dict[str, Any]:
         """Evaluate the declared metrics for a named parameter assignment.
 
+        The assignment is prepared first (``ParameterSpace.prepare``): values
+        are rounded to their significant digits and every value, including
+        the resolved dependent ones, is validated.  Every backend receives
+        the same prepared independent values, so a pipeline and a surrogate
+        evaluate the same point.
+
         Delegates to the backend, then validates each declared metric
         against its declared shape.  Backend outputs that are not declared
         in the metric space (pipeline intermediates) are dropped; declared
@@ -187,9 +193,13 @@ class Problem:
         ------
         RuntimeError
             If no backend is set.
+        CADETProcessError
+            If a value lies outside its parameter's bounds by more than
+            round-off: the candidate is outside the search space.
         ValueError
-            If *output_names* contains an undeclared name, the backend result
-            misses a declared metric, or a value does not match its
+            If *output_names* contains an undeclared name, the assignment
+            violates the input contract or a parameter's domain, the backend
+            result misses a declared metric, or a value does not match its
             declared shape.
         """
         if self._backend is None:
@@ -207,6 +217,7 @@ class Problem:
             metrics = [m for m in metrics if m.name in requested]
         if not metrics:
             return {}
+        assignment = self._prepare(assignment)
         raw = self._backend.evaluate(assignment, output_names=[m.name for m in metrics])
         results: dict[str, Any] = {}
         for metric in metrics:
@@ -306,6 +317,24 @@ class Problem:
         if parallelization_backend is None:
             return [_evaluate_one(assignment) for assignment in assignments]
         return list(parallelization_backend.evaluate(_evaluate_one, assignments))
+
+    def _prepare(self, assignment: Mapping[str, Any]) -> dict[str, Any]:
+        """Prepare *assignment*; a value outside its bounds fails the candidate.
+
+        A value outside its bounds (round-off is already moved onto the bound
+        by ``RangedParameter.clip_round_off``) means the candidate lies
+        outside the search space, an expected outcome of a search rather than
+        a bug, so it raises ``CADETProcessError`` and an optimizer scores the
+        candidate as failed.  Each value is checked as it is resolved, before
+        any dependency consumes it, since a dependency may be undefined
+        outside the bounds (``sqrt`` of a negative value), also deep in a
+        chain; an exception a dependency raises for values inside the bounds
+        keeps its exception, as does every other rejection (unknown names,
+        wrong types).
+        """
+        space = self._parameter_space
+        space._resolve(assignment, outside="raise")
+        return space.prepare(assignment)
 
     def _reduce_per_case(self, metric: Any, values: list[Any]) -> Any:
         """Reduce a per-case result list to the metric's declared shape.

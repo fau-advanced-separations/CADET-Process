@@ -1,10 +1,17 @@
+import math
 import warnings
 
 import numpy as np
 import pytest
 from CADETProcess import CADETProcessError
 from CADETProcess.dataStructure import Float, Structure
-from CADETProcess.optimization import SLSQP, U_NSGA3, OptimizationProblem, Population
+from CADETProcess.optimization import (
+    COBYLA,
+    SLSQP,
+    U_NSGA3,
+    OptimizationProblem,
+    Population,
+)
 
 from tests.optimization.conftest import (
     EvaluationObject,
@@ -2393,3 +2400,56 @@ def test_same_named_evaluation_objects_stay_distinct_in_metric_coordinates():
 def test_show_evaluation_progress_reaches_pipeline():
     op = OptimizationProblem("progress", use_diskcache=False, show_evaluation_progress=True)
     assert op._backend.show_progress
+
+
+# ── Trial-point preparation (#51) ─────────────────────────────────────────────
+# Bound handling per kind of proposed value is tabulated in
+# tests/parameter_space/test_value_preparation.py.
+
+
+def test_objective_with_wrong_number_of_values_raises():
+    op = OptimizationProblem("count", use_diskcache=False)
+    op.add_evaluation_object(EvaluationObject())
+    op.add_variable("var_0", parameter_path="scalar_param", lb=0, ub=1)
+    op.add_objective(
+        lambda evaluation_object: [evaluation_object.scalar_param, 1.0], n_objectives=1
+    )
+    with pytest.raises(ValueError, match="Expected 1 values, got 2"):
+        op.evaluate_objectives([0.5])
+
+
+@pytest.mark.parametrize(
+    "optimizer, x0, records_failures",
+    [
+        # COBYLA evaluates candidates below x = 1, so they fail and are recorded.
+        (COBYLA(), [1.5], True),
+        # pymoo's repair replaces infeasible individuals before evaluation.
+        (U_NSGA3(pop_size=8, n_max_gen=3), None, False),
+    ],
+    ids=["COBYLA", "U_NSGA3"],
+)
+def test_optimizer_runs_with_dependency_undefined_outside_bounds(
+    optimizer, x0, records_failures
+):
+    """A chain y = x - 1, z = sqrt(y) is undefined wherever y < 0.
+
+    Every step of a run that resolves a proposal (feasibility check, pymoo's
+    repair, evaluation, recording) must handle x < 1 without calling sqrt:
+    the candidate fails, or is infeasible, and is recorded with z as NaN.
+    """
+    op = OptimizationProblem("chain", use_diskcache=False)
+    op.add_variable("x", lb=0.1, ub=2.0)
+    op.add_variable("y", lb=0.0, ub=2.0)
+    op.add_variable("z", lb=0.0, ub=2.0)
+    op.add_variable_dependency("y", ["x"], transform=lambda x: x - 1.0)
+    op.add_variable_dependency("z", ["y"], transform=math.sqrt)
+    # A fallback better than the optimum lures COBYLA below x = 1.
+    op.add_objective(lambda x: x[0], bad_metrics=0.5)
+
+    results = optimizer.optimize(op, x0=x0, save_results=False, use_checkpoint=False)
+
+    np.testing.assert_allclose(results.x[0][:2], [1.0, 0.0], atol=1e-2)
+    population = results.population_all
+    unresolvable = np.isnan(population.x.astype(float)).any(axis=1)
+    assert unresolvable.any() == records_failures
+    np.testing.assert_array_equal(population.f[unresolvable].ravel(), 0.5)

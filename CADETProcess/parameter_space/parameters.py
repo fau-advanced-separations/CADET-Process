@@ -15,6 +15,9 @@ import numbers
 from abc import ABC, abstractmethod
 from typing import Any, Literal, Optional
 
+import numpy as np
+
+from CADETProcess.numerics import round_to_significant_digits
 from CADETProcess.parameter_space.normalize import (
     AutoNormalizer,
     LinearNormalizer,
@@ -85,9 +88,9 @@ class RangedParameter(ParameterBase):
         Normalization scheme.  ``None`` means no normalization (identity).
         Requires finite bounds when set.
     significant_digits : int or None
-        When set, values are rounded to this many significant digits by
-        ``ParameterSpace.set_values`` before being written to the evaluation
-        object.
+        Resolution of the parameter: every evaluated value lies on the grid of
+        numbers with this many significant digits (see ``quantize``).  The
+        bounds must contain at least one grid value.
     """
 
     def __init__(
@@ -176,6 +179,16 @@ class RangedParameter(ParameterBase):
                 f"Parameter {self.name!r}: bounds of an int parameter must be "
                 f"whole numbers, got lb={lb}, ub={ub}."
             )
+        if (
+            self._significant_digits is not None
+            and math.isfinite(ub)
+            and _largest_grid_value_at_most(ub, self._significant_digits) < lb
+        ):
+            raise ValueError(
+                f"Parameter {self.name!r}: no value with "
+                f"{self._significant_digits} significant digits lies within "
+                f"[{lb}, {ub}]."
+            )
         normalizer = self._build_normalizer(lb, ub)
         self._lb = lb
         self._ub = ub
@@ -231,6 +244,53 @@ class RangedParameter(ParameterBase):
             )
         return self.parameter_type(value)
 
+    def quantize(self, value: float) -> float:
+        """Snap *value* onto the ``significant_digits`` grid, inside the bounds.
+
+        A value inside the bounds goes to the nearest grid value inside the
+        bounds: with ``ub=1.06`` and 2 digits, 1.058 becomes 1.0, not 1.1.  A
+        value outside the bounds is returned unrounded, so an excursion stays
+        visible to the caller instead of being pulled inside.  Without
+        ``significant_digits``, *value* is returned unchanged.
+        """
+        digits = self._significant_digits
+        if digits is None or not self.lb <= value <= self.ub:
+            return value
+        rounded = float(round_to_significant_digits(value, digits))
+        if rounded > self.ub:
+            return _largest_grid_value_at_most(self.ub, digits)
+        if rounded < self.lb:
+            return -_largest_grid_value_at_most(-self.lb, digits)
+        return rounded
+
+    def clip_round_off(self, value: float) -> float:
+        """Move *value* onto a bound it overshoots by at most ``BOUND_MARGIN``.
+
+        Absorbs floating-point round-off, such as 10.000000000000002 for
+        ``ub=10`` after a log transform; a larger excursion is returned
+        unchanged.  The overshoot is measured on the parameter's own scale:
+        in normalized coordinates (bounds at 0 and 1) when the parameter has
+        a normalization, so a log-scaled parameter spanning many decades does
+        not treat a value far below a small lower bound as round-off;
+        otherwise relative to the bound range, or to the bound's magnitude
+        (at least 1) when the range is infinite.
+        """
+        if self.lb <= value <= self.ub:
+            return value
+        bound = self.ub if value > self.ub else self.lb
+        if self._normalization is not None:
+            with np.errstate(invalid="ignore", divide="ignore"):
+                normalized = float(self.normalize(value))
+            # NaN (a log scale below its domain) fails both comparisons.
+            overshoot = max(normalized - 1.0, -normalized)
+        else:
+            span = self.ub - self.lb
+            scale = span if math.isfinite(span) else max(1.0, abs(bound))
+            overshoot = abs(value - bound) / scale
+        if overshoot <= BOUND_MARGIN:
+            return float(bound)
+        return value
+
     def normalize(self, value: float) -> float:
         """Map *value* from physical units to the normalized coordinate.
 
@@ -254,6 +314,33 @@ class RangedParameter(ParameterBase):
             f"parameter_type={self.parameter_type.__name__}, "
             f"lb={self.lb}, ub={self.ub})"
         )
+
+
+BOUND_MARGIN = 1e-9
+"""Largest overshoot of a bound treated as round-off, on the parameter's own scale.
+
+Measured in normalized coordinates when the parameter has a normalization,
+otherwise relative to the bound range (see ``RangedParameter.clip_round_off``).
+
+Far above floating-point round-off (about 1e-16 relative) and far below any
+excursion an optimizer makes on purpose.  Internal: it absorbs arithmetic
+noise, so it is neither a solver tolerance nor a problem setting.
+"""
+
+
+def _largest_grid_value_at_most(bound: float, digits: int) -> float:
+    """Return the largest number with *digits* significant digits <= *bound*."""
+    if bound == 0:
+        return 0.0
+    step = 10.0 ** (math.floor(math.log10(abs(bound))) - digits + 1)
+    k = math.floor(bound / step)
+    # The division can land just below a whole number when *bound* is itself
+    # a grid value; try the next one up first and keep it only if it fits.
+    for candidate_k in (k + 1, k):
+        candidate = float(round_to_significant_digits(candidate_k * step, digits))
+        if candidate <= bound:
+            return candidate
+    return float(round_to_significant_digits((k - 1) * step, digits))
 
 
 class ChoiceParameter(ParameterBase):

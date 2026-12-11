@@ -917,9 +917,29 @@ class OptimizationProblem(Problem):
         return results
 
     def _resolve_full_vector(self, x: npt.ArrayLike) -> np.ndarray:
-        """Resolve a single independent vector to a full parameter vector."""
-        all_vals = self._resolved_assignment(x, get_dependent_values=True)
-        return np.array([all_vals[p.name] for p in self._parameter_space.parameters])
+        """Resolve a single independent vector to a full parameter vector.
+
+        Converts *x* the way evaluation does (``decode``, which rounds integer
+        parameters, then ``resolve``), so a recorded point is the evaluated
+        one.  Bounds are not checked: recorded points may lie outside them.
+        A dependent value whose inputs lie outside their bounds is NaN, and
+        its transform is not called, since it may be undefined there.
+        """
+        space = self._parameter_space
+        values = list(np.asarray(x, dtype=object).ravel())
+        independent = space.independent_parameters
+        if len(values) != len(independent):
+            raise ValueError(f"Expected {len(independent)} values, got {len(values)}.")
+        named = dict(zip((p.name for p in independent), values))
+        categorical_names = {p.name for p in space.categorical_parameters}
+        assignment = self.transformed_space.decode(
+            [v for name, v in named.items() if name not in categorical_names],
+            categorical_values={
+                name: v for name, v in named.items() if name in categorical_names
+            },
+        )
+        all_vals = space._resolve(assignment, outside="nan")
+        return np.array([all_vals[p.name] for p in space.parameters])
 
     def _resolved_assignment(
         self, x: npt.ArrayLike, get_dependent_values: bool
@@ -928,7 +948,10 @@ class OptimizationProblem(Problem):
 
         With *get_dependent_values*, *x* holds the independent values in
         registration order and the dependent ones are resolved; otherwise *x*
-        is a full vector over all parameters and is taken as-is.
+        is a full vector over all parameters and is taken as-is.  A dependent
+        value whose inputs lie outside their bounds is NaN, and its transform
+        is not called, since it may be undefined there; checks then reject the
+        point and violation measures return NaN for what cannot be computed.
         """
         values = list(np.asarray(x, dtype=object).ravel())
         space = self._parameter_space
@@ -936,7 +959,9 @@ class OptimizationProblem(Problem):
         if len(values) != len(params):
             raise ValueError(f"Expected {len(params)} values, got {len(values)}.")
         assignment = {p.name: v for p, v in zip(params, values)}
-        return space.resolve(assignment) if get_dependent_values else assignment
+        if not get_dependent_values:
+            return assignment
+        return space._resolve(assignment, outside="nan")
 
     def get_independent_values(self, x_all: npt.ArrayLike) -> np.ndarray:
         """Extract independent values from a full parameter vector."""
@@ -2352,7 +2377,9 @@ class OptimizationProblem(Problem):
                 np.asarray(func(value, *args, **kwargs), dtype=float)
             )
             if len(result) != n_per_case:
-                raise CADETProcessError(
+                # A wrong count is a mistake in the metric, not a failed
+                # candidate, so it must not be scored with bad_metrics.
+                raise ValueError(
                     f"Expected {n_per_case} values, got {len(result)}."
                 )
             return result
