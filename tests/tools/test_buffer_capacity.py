@@ -109,6 +109,13 @@ class TestBufferCapacity(unittest.TestCase):
         i = equilibria.ionic_strength(self.components_ammonia, c)
         np.testing.assert_almost_equal(i, i_excpected)
 
+        # Species without a declared charge should have no effect
+        components_undeclared = ComponentSystem()
+        components_undeclared.add_component("A", charge=1)
+        components_undeclared.add_component("B")
+        i = equilibria.ionic_strength(components_undeclared, [1, 1])
+        np.testing.assert_almost_equal(i, 0.5)
+
         # Uncharged species should have no effect
         c = [1, 1, 1]
         i_excpected = 1

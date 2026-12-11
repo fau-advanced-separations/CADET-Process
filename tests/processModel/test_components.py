@@ -96,6 +96,13 @@ def test_charge(ionic_system):
     np.testing.assert_equal(ionic_system.charges, [1, 0, 2, 1, 0, -1, 1])
 
 
+def test_undeclared_charge_is_distinct_from_zero():
+    component_system = ComponentSystem()
+    component_system.add_component("A")
+    component_system.add_component("B", charge=0)
+    assert component_system.charges == [None, 0]
+
+
 def test_molar_masses(components_with_physical_properties):
     np.testing.assert_equal(components_with_physical_properties.molar_masses, [1, 0])
 
