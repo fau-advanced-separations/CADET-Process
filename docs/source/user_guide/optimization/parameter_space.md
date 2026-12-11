@@ -12,7 +12,7 @@ kernelspec:
 
 The {class}`~CADETProcess.parameter_space.ParameterSpace` defines a feasible domain and writes parameter values into model objects.
 It is the foundation that {class}`~CADETProcess.optimization.OptimizationProblem` builds on, but it is also useful on its own: design-of-experiments studies, surrogate training data, and sensitivity screenings all need feasible parameter samples without any optimizer involved.
-This guide shows how to build a space, assign values, and draw samples with different strategies.
+This guide shows how to build a space, assign values, evaluate grids, and draw samples with different strategies.
 
 ## Defining a Parameter Space
 
@@ -163,9 +163,37 @@ rounded.prepare({"q": 1.058})  # plain rounding would give 1.1, outside the boun
 
 A direct {meth}`~CADETProcess.parameter_space.ParameterSpace.set_values` with a value outside the bounds still raises `ValueError`, since outside an optimization such a value is usually a mistake.
 
+## Grids
+
+A grid takes a few values per parameter, called levels, and combines every level of each parameter with every level of the others.
+{meth}`~CADETProcess.parameter_space.ParameterSpace.grid` takes, per parameter, either a count of levels or an explicit list of values.
+A count is spaced evenly in the parameter's normalized coordinate, so the log-normalized `diameter` gets log-spaced levels.
+
+```{code-cell} ipython3
+points = wide.grid({"length": 3, "diameter": 3})
+assert len(points) == 9
+points[:3]
+```
+
+The first parameter varies slowest.
+A list gives explicit values, and a list with a single value holds a parameter fixed while the others vary.
+
+```{code-cell} ipython3
+fixed = wide.grid({"length": [0.25, 0.5], "diameter": [1e-6]})
+assert [p["diameter"] for p in fixed] == [1e-6, 1e-6]
+fixed
+```
+
+Every numeric parameter must be listed, so a forgotten parameter raises instead of silently keeping its current value; a count of one gives the midpoint.
+A categorical parameter takes all its options unless a subset is listed.
+Each point is rounded, resolved and validated like a sample, and levels that coincide after rounding raise.
+A grid requires a space without linear constraints.
+
 ## Sampling
 
-{meth}`~CADETProcess.parameter_space.ParameterSpace.sample` draws feasible points as named assignments.
+A grid with $k$ levels on each of $d$ parameters has $k^d$ points, so five levels on six parameters already give 15 625 evaluations.
+This exponential growth, the curse of dimensionality, makes grids impractical beyond a few parameters.
+{meth}`~CADETProcess.parameter_space.ParameterSpace.sample` instead draws a chosen number of feasible points as named assignments, independent of the number of parameters.
 All samples respect bounds, linear constraints, and dependencies; constraints referencing dependent parameters are enforced by rejection.
 
 ```{code-cell} ipython3
