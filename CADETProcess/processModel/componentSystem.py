@@ -21,8 +21,9 @@ class Species:
     ----------
     name : str
         Name of the species.
-    charge : int
-        Charge of the species. Default is 0.
+    charge : int, optional
+        Formal ionic charge of the species.
+        None means undeclared, which is distinct from an explicit 0.
     molar_mass : float, optional
         Molar mass in kg/mol.
     density : float, optional
@@ -30,7 +31,7 @@ class Species:
     """
 
     name: str
-    charge: int = 0
+    charge: Optional[int] = None
     molar_mass: Optional[float] = None
     density: Optional[float] = None
 
@@ -60,7 +61,7 @@ class Component:
     species : str | list[str], optional
         Name(s) of the subspecies. If None the component name is used.
     charge : int | list[int | None], optional
-        Charge(s) of the subspecies.
+        Charge(s) of the subspecies. None means undeclared.
     molar_mass : float | list[float | None], optional
         Molar mass(es) of the subspecies in kg/mol.
     density : float | list[float | None], optional
@@ -133,7 +134,7 @@ class Component:
         species : str | Species
             Species or name of the species to add.
         charge : int, optional
-            Charge of the species.
+            Charge of the species. None means undeclared.
         molar_mass : float, optional
             Molar mass in kg/mol.
         density : float, optional
@@ -204,7 +205,7 @@ class ComponentSystem:
     name : str, optional
         Name of the system.
     charges : list[int | None], optional
-        Charges per component.
+        Charges per component. None means undeclared.
     molar_masses : list[float | None], optional
         Molar masses per component in kg/mol.
     densities : list[float | None], optional

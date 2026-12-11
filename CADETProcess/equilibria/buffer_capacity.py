@@ -285,7 +285,7 @@ def cummulative_charge_distribution(
     z_cum = np.zeros((len(pH), len(indices)))
 
     for i, (comp, ind) in enumerate(indices.items()):
-        charges = np.array(reaction_system.component_system.charges)[ind]
+        charges = np.array(_charges_or_zero(reaction_system.component_system))[ind]
         max_charge = max(charges)
         z_cum[:, i] = max_charge - eta(pKa[comp], pH)
 
@@ -410,6 +410,11 @@ def buffer_capacity(
     return buffer_capacity
 
 
+def _charges_or_zero(component_system: ComponentSystem) -> list[int]:
+    """Return species charges, counting undeclared charges as 0."""
+    return [0 if charge is None else charge for charge in component_system.charges]
+
+
 def ionic_strength(component_system: ComponentSystem, buffer: list) -> np.ndarray:
     """
     Compute ionic strength.
@@ -419,7 +424,7 @@ def ionic_strength(component_system: ComponentSystem, buffer: list) -> np.ndarra
     buffer : list
         Buffer concentrations in mM.
     component_system : ComponentSystem
-        Component system; must contain charges.
+        Component system. Species without a declared charge do not contribute.
 
     Returns
     -------
@@ -432,7 +437,7 @@ def ionic_strength(component_system: ComponentSystem, buffer: list) -> np.ndarra
         raise CADETProcessError("Number of components does not match")
 
     buffer = np.asarray(buffer, dtype="float64")
-    z = np.asarray(component_system.charges)
+    z = np.asarray(_charges_or_zero(component_system))
     return 1 / 2 * np.sum(buffer * z**2)
 
 
