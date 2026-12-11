@@ -642,6 +642,70 @@ def test_chebyshev_center_rounds_integer_parameter(column):
     assert isinstance(center["n"], int)
 
 
+# ── dependency inputs outside their bounds ────────────────────────────────────
+#
+# A point that sampling or the center produces must never pass a value outside
+# its bounds into a dependency, which may be undefined there.  The dependency
+# below raises an exception sampling does not expect, as a model's own
+# function might.
+
+
+class UndefinedInput(ArithmeticError):
+    pass
+
+
+def _space_with_chain(column, y_ub_constraint=None):
+    # y = x - 1 and z = sqrt(y), with y and z in [0, 2]: x < 1 gives y < 0,
+    # outside y's bounds and outside sqrt's domain.
+    space = ParameterSpace()
+    space.add_case(column)
+    x = RangedParameter("x", float, lb=0.1, ub=1.5)
+    y = RangedParameter("y", float, lb=0.0, ub=2.0)
+    z = RangedParameter("z", float, lb=0.0, ub=2.0)
+    space.add_parameter(x, path="length")
+    space.add_parameter(y, path="diameter")
+    space.add_parameter(z, path="volume")
+    received = []
+
+    def sqrt(value):
+        received.append(value)
+        if value < 0:
+            raise UndefinedInput(f"sqrt of {value}")
+        return value**0.5
+
+    space.add_dependency(y, [x], transform=lambda value: value - 1.0)
+    space.add_dependency(z, [y], transform=sqrt)
+    if y_ub_constraint is not None:
+        space.add_linear_constraint(LinearConstraint([y], lhs=[1.0], b=y_ub_constraint))
+    return space, received
+
+
+def test_sample_dependency_never_receives_input_outside_bounds(column):
+    space, received = _space_with_chain(column)
+    samples = space.sample(5, seed=1, pool_size=BURN_IN)
+    assert len(samples) == 5
+    assert all(s["x"] >= 1.0 for s in samples)
+    assert all(value >= 0 for value in received)
+
+
+def test_chebyshev_center_raises_when_dependent_value_outside_bounds(column):
+    # The center x = 0.8 gives y = -0.2: an infeasible point, not a start point.
+    space, received = _space_with_chain(column)
+    with pytest.raises(ValueError):
+        chebyshev_center(space)
+    assert all(value >= 0 for value in received)
+
+
+def test_chebyshev_center_with_dependent_constraint_never_passes_input_outside_bounds(
+    column,
+):
+    space, received = _space_with_chain(column, y_ub_constraint=1.5)
+    with pytest.warns(UserWarning, match="relaxed polytope"):
+        with pytest.raises(ValueError):
+            chebyshev_center(space)
+    assert all(value >= 0 for value in received)
+
+
 # ── unseeded sampling ─────────────────────────────────────────────────────────
 
 

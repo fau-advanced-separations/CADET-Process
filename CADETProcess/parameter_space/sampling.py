@@ -145,7 +145,9 @@ class SamplerBase(ABC):
                 assignment[p.name] = p.quantize(assignment[p.name])
 
             try:
-                all_values = space.resolve(assignment)
+                # A dependent value whose inputs lie outside their bounds is
+                # NaN and its transform is not called; validate rejects it.
+                all_values = space._resolve(assignment, outside="nan")
                 for p in space._parameters:
                     p.validate(all_values[p.name])
             except (TypeError, ValueError):
@@ -397,8 +399,9 @@ def chebyshev_center(space: ParameterSpace) -> dict[str, float | int]:
         If the space contains categorical parameters (a center is undefined
         for them), if any independent parameter is unbounded, if a linear
         equality constraint references a dependent parameter (a dropped
-        equality can never survive a point check), or if the relaxed center
-        violates a dropped inequality constraint.
+        equality can never survive a point check), if the center gives a
+        dependent parameter a value outside its bounds, or if the relaxed
+        center violates a dropped inequality constraint.
     """
     from packaging.version import Version
 
@@ -462,8 +465,24 @@ def chebyshev_center(space: ParameterSpace) -> dict[str, float | int]:
     for p in space.independent_parameters:
         assignment[p.name] = p.quantize(assignment[p.name])
 
+    # The polytope covers independent parameters only, so the center can give
+    # a dependent value outside its bounds; return a valid point or fail.
+    all_values = space._resolve(assignment, outside="nan")
+    outside = []
+    for p in space.dependent_parameters:
+        try:
+            p.validate(all_values[p.name])
+        except (TypeError, ValueError):
+            outside.append(p.name)
+    if outside:
+        raise ValueError(
+            f"The center of the polytope gives dependent parameter(s) {outside} "
+            "values outside their bounds. Express those bounds as linear "
+            "constraints on independent parameters, or use "
+            "create_initial_values / sampling for a feasible starting point."
+        )
+
     if dropped:
-        all_values = space.resolve(assignment)
         violated = [
             c for c in dropped
             if sum(coeff * all_values[p.name] for p, coeff in zip(c.parameters, c.lhs))
