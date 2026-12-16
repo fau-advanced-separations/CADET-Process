@@ -269,6 +269,28 @@ class Test_Reaction(unittest.TestCase):
             stoich_solid_expected, cross_phase_model.stoich_solid
         )
 
+    def test_exponents_cross_phase(self):
+        cross_phase_model = self.create_cross_phase_reaction()
+
+        # Reading the parameters must not fail on cross-phase reactions
+        parameters = cross_phase_model.parameters
+        self.assertIn("exponents_fwd_liquid", parameters)
+
+        # Column 4 is cross-phase 0: NH4+(aq) + H+(s) <=> NH4+(s) + H+(aq)
+        # Components: NH4+, NH3, Lys2+, Lys+, Lys, Lys-, H+
+        np.testing.assert_array_equal(
+            cross_phase_model.exponents_fwd_liquid[:, 4], [1, 0, 0, 0, 0, 0, 0]
+        )
+        np.testing.assert_array_equal(
+            cross_phase_model.exponents_bwd_liquid[:, 4], [0, 0, 0, 0, 0, 0, 1]
+        )
+        np.testing.assert_array_equal(
+            cross_phase_model.exponents_fwd_solid[:, 0], [0, 0, 0, 0, 0, 0, 1]
+        )
+        np.testing.assert_array_equal(
+            cross_phase_model.exponents_bwd_solid[:, 0], [1, 0, 0, 0, 0, 0, 0]
+        )
+
     def test_str(self):
         reaction_system = self.create_complex_bulk_reaction()
         str_expected = "NH4+ <=>[6.31E-07][1.00E+00] H+ + NH3"

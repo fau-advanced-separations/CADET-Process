@@ -221,9 +221,10 @@ class CrossPhaseReaction(Structure):
     is_kinetic : bool
         A boolean flag indicating whether the reaction is kinetic or not.
     k_fwd : float
-        The forward reaction rate.
+        The forward reaction rate, per solid volume.
+        The liquid phase receives the same molar amount per particle volume.
     k_bwd : float
-        The backward reaction rate.
+        The backward reaction rate, per solid volume.
     exponents_fwd_liquid : ndarray
         An array of concentration exponents of the components in the liquid phase for
         the forward reaction.
@@ -596,11 +597,17 @@ class MassActionLawParticle(ParticleReactionBase):
     )
     k_fwd_liquid = Aggregator("k_fwd", "liquid_reactions")
     k_bwd_liquid = Aggregator("k_bwd", "liquid_reactions")
-    exponents_fwd_liquid = SizedAggregator(
-        "exponents_fwd", "liquid_reactions", transpose=True
+    exponents_fwd_liquid = SizedClassDependentAggregator(
+        "exponents_fwd_liquid",
+        "liquid_reactions",
+        mapping={CrossPhaseReaction: "exponents_fwd_liquid", None: "exponents_fwd"},
+        transpose=True,
     )
-    exponents_bwd_liquid = SizedAggregator(
-        "exponents_bwd", "liquid_reactions", transpose=True
+    exponents_bwd_liquid = SizedClassDependentAggregator(
+        "exponents_bwd_liquid",
+        "liquid_reactions",
+        mapping={CrossPhaseReaction: "exponents_bwd_liquid", None: "exponents_bwd"},
+        transpose=True,
     )
 
     stoich_solid = SizedClassDependentAggregator(
@@ -611,11 +618,17 @@ class MassActionLawParticle(ParticleReactionBase):
     )
     k_fwd_solid = Aggregator("k_fwd", "solid_reactions")
     k_bwd_solid = Aggregator("k_bwd", "solid_reactions")
-    exponents_fwd_solid = SizedAggregator(
-        "exponents_fwd", "solid_reactions", transpose=True
+    exponents_fwd_solid = SizedClassDependentAggregator(
+        "exponents_fwd_solid",
+        "solid_reactions",
+        mapping={CrossPhaseReaction: "exponents_fwd_solid", None: "exponents_fwd"},
+        transpose=True,
     )
-    exponents_bwd_solid = SizedAggregator(
-        "exponents_bwd", "solid_reactions", transpose=True
+    exponents_bwd_solid = SizedClassDependentAggregator(
+        "exponents_bwd_solid",
+        "solid_reactions",
+        mapping={CrossPhaseReaction: "exponents_bwd_solid", None: "exponents_bwd"},
+        transpose=True,
     )
 
     exponents_fwd_liquid_modsolid = SizedClassDependentAggregator(
