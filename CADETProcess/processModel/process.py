@@ -523,10 +523,35 @@ class Process(EventHandler):
                     )
                 associated_model = getattr(unit, associated_model)
 
-                if state is not None and state > associated_model.n_binding_sites:
-                    raise ValueError("Binding site index exceed number of binding sites.")
-                if reac is not None and reac > associated_model.n_reactions:
-                    raise ValueError("Reaction index exceed number of reactions.")
+                if state is not None:
+                    # Same bound states per component as written to CADET-Core.
+                    if associated_model.n_binding_sites > 1:
+                        n_bound = associated_model.n_comp * [
+                            associated_model.n_binding_sites
+                        ]
+                    else:
+                        n_bound = associated_model.bound_states
+                    if comp is None:
+                        n_bound_comp = max(n_bound)
+                    else:
+                        n_bound_comp = n_bound[
+                            self.component_system.species.index(comp)
+                        ]
+                    if state >= n_bound_comp:
+                        raise ValueError(
+                            "Bound state index exceed number of bound states."
+                        )
+                if reac is not None:
+                    # Particle reaction models count liquid and solid reactions
+                    # separately; the parameter name says which list it indexes.
+                    if hasattr(associated_model, "n_reactions"):
+                        n_reactions = associated_model.n_reactions
+                    elif "_liquid" in parameter:
+                        n_reactions = associated_model.n_liquid_reactions
+                    else:
+                        n_reactions = associated_model.n_solid_reactions
+                    if reac >= n_reactions:
+                        raise ValueError("Reaction index exceed number of reactions.")
 
                 if parameter not in associated_model.parameters:
                     raise CADETProcessError("Not a valid parameter")

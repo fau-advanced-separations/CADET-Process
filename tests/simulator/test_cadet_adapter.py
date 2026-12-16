@@ -17,6 +17,9 @@ from CADETProcess.processModel import (
     Langmuir,
     Linear,
     LumpedRateModelWithPores,
+    MassActionLaw,
+    MassActionLawParticle,
+    MultistateStericMassAction,
     Outlet,
     Process,
 )
@@ -1569,6 +1572,107 @@ def test_mct_section_dependent_parameters_reach_config():
     expected_velocity = [1 if start < 10 else -1 for start in section_starts]
     npt.assert_allclose(unit_config.COL_DISPERSION, expected_dispersion)
     npt.assert_equal(unit_config.VELOCITY, expected_velocity)
+
+
+def build_reaction_sensitivity_test_process() -> Process:
+    """Return a process with two liquid and one solid particle reaction."""
+    component_system = ComponentSystem(["A", "B"])
+
+    particle_reaction = MassActionLawParticle(component_system)
+    particle_reaction.add_liquid_reaction(["A", "B"], [-1, 1], k_fwd=1, k_bwd=1)
+    particle_reaction.add_liquid_reaction(["A", "B"], [-1, 1], k_fwd=2, k_bwd=1)
+    particle_reaction.add_solid_reaction(["A", "B"], [-1, 1], k_fwd=1, k_bwd=1)
+
+    bulk_reaction = MassActionLaw(component_system)
+    bulk_reaction.add_reaction(["A", "B"], [-1, 1], k_fwd=1, k_bwd=1)
+
+    column = LumpedRateModelWithPores(component_system, "column")
+    column.particle_reaction_model = particle_reaction
+    column.bulk_reaction_model = bulk_reaction
+
+    flow_sheet = FlowSheet(component_system)
+    flow_sheet.add_unit(Inlet(component_system, "inlet"))
+    flow_sheet.add_unit(column)
+    flow_sheet.add_unit(Outlet(component_system, "outlet"))
+
+    return Process(flow_sheet, "reaction_sensitivity")
+
+
+class TestReactionIndexValidation:
+    """Reaction indices are checked against the reaction list the parameter indexes."""
+
+    @pytest.mark.parametrize(
+        "parameter, reaction_index",
+        [
+            ("particle_reaction_model.k_fwd_liquid", 1),
+            ("particle_reaction_model.k_fwd_solid", 0),
+            ("bulk_reaction_model.k_fwd", 0),
+        ],
+    )
+    def test_valid_index(self, parameter, reaction_index):
+        process = build_reaction_sensitivity_test_process()
+        process.add_parameter_sensitivity(
+            f"column.{parameter}", reaction_indices=reaction_index
+        )
+
+    @pytest.mark.parametrize(
+        "parameter, reaction_index",
+        [
+            ("particle_reaction_model.k_fwd_liquid", 2),
+            ("particle_reaction_model.k_fwd_solid", 1),
+            ("bulk_reaction_model.k_fwd", 1),
+        ],
+    )
+    def test_index_out_of_range(self, parameter, reaction_index):
+        process = build_reaction_sensitivity_test_process()
+        with pytest.raises(ValueError, match="Reaction index"):
+            process.add_parameter_sensitivity(
+                f"column.{parameter}", reaction_indices=reaction_index
+            )
+
+
+def build_bound_state_sensitivity_test_process() -> Process:
+    """Return a process whose protein has three bound states."""
+    component_system = ComponentSystem(["Salt", "A"])
+
+    column = LumpedRateModelWithPores(component_system, "column")
+    column.binding_model = MultistateStericMassAction(
+        component_system, bound_states=[1, 3]
+    )
+
+    flow_sheet = FlowSheet(component_system)
+    flow_sheet.add_unit(Inlet(component_system, "inlet"))
+    flow_sheet.add_unit(column)
+    flow_sheet.add_unit(Outlet(component_system, "outlet"))
+
+    return Process(flow_sheet, "bound_state_sensitivity")
+
+
+class TestBoundStateIndexValidation:
+    """Bound state indices are checked against the component's bound states."""
+
+    @pytest.mark.parametrize(
+        "component, bound_state", [("A", 2), ("Salt", 0), (None, 2)]
+    )
+    def test_valid_index(self, component, bound_state):
+        process = build_bound_state_sensitivity_test_process()
+        process.add_parameter_sensitivity(
+            "column.binding_model.adsorption_rate",
+            components=component,
+            bound_state_indices=bound_state,
+        )
+
+    @pytest.mark.parametrize(
+        "component, bound_state", [("A", 3), ("Salt", 1), (None, 3)]
+    )
+    def test_index_out_of_range(self, component, bound_state):
+        process = build_bound_state_sensitivity_test_process()
+        with pytest.raises(ValueError, match="Bound state index"):
+            process.add_parameter_sensitivity(
+                "column.binding_model.adsorption_rate",
+                components=component,
+                bound_state_indices=bound_state,
+            )
 
 
 if __name__ == "__main__":
