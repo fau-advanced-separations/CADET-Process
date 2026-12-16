@@ -899,7 +899,39 @@ class Cadet(SimulatorBase):
 
         # Particle Reaction
         if not isinstance(unit.particle_reaction_model, NoReaction):
-            parameters = self.get_reaction_config(unit.particle_reaction_model)
+            reaction_model = unit.particle_reaction_model
+            parameters = self.get_reaction_config(reaction_model)
+
+            # Cross-phase rate constants are given per solid volume. CADET-Core applies
+            # the liquid half per accessible liquid volume and the solid half per solid
+            # volume, so the liquid half is scaled by the phase ratio to make both
+            # halves exchange the same amount.
+            n_cross = len(reaction_model.cross_phase_reactions)
+            if n_cross > 0:
+                if isinstance(unit, LumpedRateModelWithoutPores):
+                    porosity = unit.total_porosity
+                    accessibility = 1
+                else:
+                    porosity = unit.particle_porosity
+                    accessibility = np.asarray(unit.pore_accessibility)
+                    participants = np.zeros(unit.n_comp, dtype=bool)
+                    for r in reaction_model.cross_phase_reactions:
+                        participants |= np.asarray(r.stoich_liquid) != 0
+                    accessibility = np.unique(accessibility[participants])
+                    if len(accessibility) > 1:
+                        raise CADETProcessError(
+                            f"Unit '{unit.name}': cross-phase reactions require the "
+                            "same pore accessibility for all liquid-phase participants."
+                        )
+                    accessibility = accessibility[0]
+
+                phase_ratio = (1 - porosity) / (porosity * accessibility)
+                n_liquid = reaction_model.n_liquid_reactions
+                for key in ("mal_kfwd_liquid", "mal_kbwd_liquid"):
+                    k = np.array(parameters[key], dtype=float)
+                    k[n_liquid - n_cross:] *= phase_ratio
+                    parameters[key] = k.tolist()
+
             if isinstance(unit, LumpedRateModelWithoutPores):
                 unit_config["reaction_model"] = parameters["REACTION_MODEL"]
                 unit_config["reaction"] = parameters
@@ -1121,6 +1153,34 @@ class Cadet(SimulatorBase):
         ):
             unit_index = process.flow_sheet.get_unit_index(unit)
             unit_indices.append(unit_index)
+
+            # The export scales the liquid rate constants of cross-phase reactions by
+            # the porosity, a dependence CADET-Core cannot see; the sensitivities of
+            # those constants and of the porosity would be wrong.
+            reaction_model = unit.particle_reaction_model
+            cross_phase_reactions = getattr(reaction_model, "cross_phase_reactions", [])
+            if cross_phase_reactions:
+                n_cross = len(cross_phase_reactions)
+                first_cross_phase = {
+                    "k_fwd_liquid": reaction_model.n_liquid_reactions - n_cross,
+                    "k_bwd_liquid": reaction_model.n_liquid_reactions - n_cross,
+                    "k_fwd_solid": reaction_model.n_solid_reactions - n_cross,
+                    "k_bwd_solid": reaction_model.n_solid_reactions - n_cross,
+                }
+                is_porosity = associated_model is None and param in (
+                    "particle_porosity",
+                    "total_porosity",
+                )
+                is_cross_phase_rate = (
+                    associated_model is reaction_model
+                    and param in first_cross_phase
+                    and (reaction is None or reaction >= first_cross_phase[param])
+                )
+                if is_porosity or is_cross_phase_rate:
+                    raise CADETProcessError(
+                        f"Sensitivity of '{param}' in unit '{unit.name}' is not "
+                        "supported with cross-phase reactions."
+                    )
 
             is_binding = isinstance(associated_model, BindingBaseClass)
 
