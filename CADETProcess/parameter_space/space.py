@@ -1010,26 +1010,6 @@ class ParameterSpace:
             return None
         return mapper.get_value()
 
-    def set_value(self, name: str, value: Any) -> None:
-        """Write *value* directly for a single parameter by name.
-
-        Validates the value but does not resolve dependencies.  Use
-        ``set_values`` to write a full independent assignment with dependency
-        resolution.
-
-        Raises
-        ------
-        KeyError
-            If no parameter named *name* is registered.
-        TypeError, ValueError
-            If *value* fails the parameter's ``validate`` check.
-        """
-        p = self._get_parameter(name)
-        value = p.validate(value)
-        mapper = self._mappers.get(name)
-        if mapper is not None:
-            mapper.set_value(value)
-
     def _get_parameter(self, name: str) -> ParameterBase:
         """Return the parameter object for *name*, raising KeyError if absent."""
         for p in self._parameters:
