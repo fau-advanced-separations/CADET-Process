@@ -778,3 +778,50 @@ def space_two_vars(column):
     space.add_parameter(a)
     space.add_parameter(b)
     return space, a, b
+
+
+# ── spec ──────────────────────────────────────────────────────────────────────
+
+
+def _flow_space(flow_ub=1e-5, transform=lambda flow: 2 * flow):
+    space = ParameterSpace()
+    flow = RangedParameter("flow_rate", lb=1e-6, ub=flow_ub, normalization="log")
+    wash = RangedParameter("wash_flow_rate", lb=0.0, ub=1.0)
+    resin = ChoiceParameter("resin", valid_values=["Capto S", "SP Sepharose"])
+    for parameter in (flow, wash, resin):
+        space.add_parameter(parameter)
+    space.add_dependency(wash, [flow], transform=transform)
+    space.add_linear_constraint(LinearConstraint([flow], lhs=[1.0], b=5e-6))
+    return space
+
+
+def test_spec_holds_domains_dependencies_and_constraints():
+    spec = _flow_space().spec()
+
+    assert spec.parameters["0"] == {
+        "name": "flow_rate",
+        "kind": "ranged",
+        "parameter_type": "float",
+        "lb": 1e-6,
+        "ub": 1e-5,
+        "normalization": "log",
+    }
+    assert spec.parameters["2"].valid_values == ["Capto S", "SP Sepharose"]
+    assert spec.dependencies["0"] == {
+        "dependent": "wash_flow_rate",
+        "independent": ["flow_rate"],
+    }
+    np.testing.assert_allclose(spec.linear_constraints["0"].lhs, [1.0])
+    assert spec.linear_constraints["0"].b == 5e-6
+
+
+def test_spec_differs_with_bounds():
+    assert _flow_space(flow_ub=1e-5).spec() != _flow_space(flow_ub=2e-5).spec()
+
+
+def test_spec_ignores_dependency_transform():
+    """Functions cannot be compared, so only the connected names count."""
+    double = _flow_space(transform=lambda flow: 2 * flow).spec()
+    triple = _flow_space(transform=lambda flow: 3 * flow).spec()
+
+    assert double.dependencies == triple.dependencies
