@@ -351,7 +351,8 @@ class ChoiceParameter(ParameterBase):
     name : str
         Unique parameter name.
     valid_values : list
-        Allowed choices.  Any value not in this list is rejected.
+        Allowed choices.  Any value not in this list is rejected. Choices
+        must be distinct: a repeated choice would be sampled more often.
     """
 
     def __init__(self, name: str, valid_values: list[Any]) -> None:
@@ -360,7 +361,14 @@ class ChoiceParameter(ParameterBase):
             raise ValueError(
                 f"Parameter {name!r}: valid_values must not be empty."
             )
-        self._valid_values = tuple(valid_values)
+        valid_values = tuple(valid_values)
+        for i, choice in enumerate(valid_values):
+            if any(choice == earlier for earlier in valid_values[:i]):
+                raise ValueError(
+                    f"Parameter {name!r}: duplicate choice {choice!r} in "
+                    f"valid_values {list(valid_values)!r}."
+                )
+        self._valid_values = valid_values
 
     @property
     def valid_values(self) -> tuple[Any, ...]:
