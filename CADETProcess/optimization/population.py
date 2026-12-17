@@ -68,6 +68,17 @@ def _ordered(columns: dict[str, Any], order: list[str]) -> dict[str, Any]:
     }
 
 
+def _comparable(value: Any) -> Any:
+    """Convert nested mappings and arrays to plain values for ``==``."""
+    if isinstance(value, Mapping):
+        return {key: _comparable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return [_comparable(item) for item in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
 def _hash_row(row: npt.ArrayLike) -> str:
     """Deterministic sha256 hex digest of one parameter row's values.
 
@@ -371,8 +382,11 @@ class Population:
         """Concatenate populations into a new one.
 
         All non-empty populations must share parameter columns, metric
-        columns, and a compatible metric space (same metric names and
-        shapes).  Empty populations are ignored.
+        columns, and the metric space declaration: metrics with their shapes
+        and labels, objective directions, and constraint bounds and
+        operators.  Rows are judged against the first population's metric
+        space, so a population declared differently would be misjudged.
+        Empty populations are ignored.
         """
         populations = list(populations)
         if not populations:
@@ -382,14 +396,17 @@ class Population:
             return populations[0]
 
         first = non_empty[0]
-        names_first = first._metric_space.metric_names
+        spec_first = _comparable(first._metric_space_spec())
         for pop in non_empty[1:]:
             if list(pop._X) != list(first._X):
                 raise CADETProcessError("Parameter columns do not match.")
             if list(pop._metrics) != list(first._metrics):
                 raise CADETProcessError("Metric columns do not match.")
-            if pop._metric_space.metric_names != names_first:
-                raise CADETProcessError("Metric spaces are not compatible.")
+            if _comparable(pop._metric_space_spec()) != spec_first:
+                raise CADETProcessError(
+                    "Metric spaces are not compatible: metrics, objective "
+                    "directions or constraints differ."
+                )
 
         X = {
             name: np.concatenate([pop._X[name] for pop in non_empty])
