@@ -346,11 +346,19 @@ class Problem:
         Failures keep per-case granularity so the optimizer layer can
         substitute fallbacks per case.
 
+        Each case's value must have exactly the metric's shape without the
+        case axis, with its axes and entries in the declared order.  Values
+        are never reshaped: equal sizes do not imply equal layouts.  A
+        permutation that preserves the shape, such as a transposed square
+        array or components in another order, cannot be detected and is the
+        evaluator's responsibility.
+
         Raises
         ------
         ValueError
-            If a declared case is not registered, a case is declared twice, or
-            *values* does not hold one entry per registered case.
+            If a declared case is not registered, a case is declared twice,
+            *values* does not hold one entry per registered case, or a case's
+            value does not have the declared shape.
         """
         cases = self._parameter_space.cases
         if len(values) != len(cases):
@@ -376,11 +384,18 @@ class Problem:
             return selected
         case_axis = list(metric.coords).index("case")
         case_shape = metric.shape[:case_axis] + metric.shape[case_axis + 1:]
-        stacked = np.stack(
-            [np.asarray(v, dtype=float).reshape(case_shape) for v in selected],
-            axis=case_axis,
-        )
-        return metric.validate(stacked)
+        case_dims = tuple(d for d in metric.dims if d != "case")
+        arrays = []
+        for case, value in zip(metric.coords["case"], selected):
+            array = np.asarray(value, dtype=float)
+            if array.shape != case_shape:
+                raise ValueError(
+                    f"Metric {metric.name!r}, case {str(case)!r}: expected "
+                    f"shape {case_shape} with dimensions {case_dims}, got "
+                    f"shape {array.shape}."
+                )
+            arrays.append(array)
+        return metric.validate(np.stack(arrays, axis=case_axis))
 
     def __str__(self) -> str:
         """Return the problem name, falling back to the class name."""

@@ -273,6 +273,82 @@ def test_evaluate_reduces_per_case_results_case_minor(two_object_setup):
     )
 
 
+def test_evaluate_reduces_square_per_case_results_case_minor(two_object_setup):
+    """A square case-minor layout needs distinct values to expose misordering."""
+    m1, m2, parameter_space, pipeline = two_object_setup
+    pipeline.add_evaluator(lambda m: [m.value, m.value * 10], output_name="v")
+
+    metric_space = MetricSpace()
+    metric_space.add_objective(
+        Metric("v", coords={"entry": ["a", "b"], "case": [m1, m2]})
+    )
+    problem = Problem(parameter_space, metric_space, backend=pipeline)
+
+    results = problem.evaluate({})
+
+    np.testing.assert_allclose(results["v"], [[1.0, 2.0], [10.0, 20.0]])
+
+
+def _shape_problem(setup, returned, coords):
+    m1, m2, parameter_space, pipeline = setup
+    pipeline.add_evaluator(lambda m: np.asarray(returned), output_name="v")
+    metric_space = MetricSpace()
+    metric_space.add_objective(Metric("v", coords={**coords, "case": [m1, m2]}))
+    return Problem(parameter_space, metric_space, backend=pipeline)
+
+
+TIME_COMPONENT = {"time": ["t0", "t1"], "component": ["A", "B", "C"]}
+
+
+@pytest.mark.parametrize(
+    "returned, coords",
+    [
+        pytest.param(np.zeros((3, 2)), TIME_COMPONENT, id="transposed"),
+        pytest.param(np.zeros(6), TIME_COMPONENT, id="flattened"),
+        pytest.param(np.zeros((1, 2, 3)), TIME_COMPONENT, id="extra-singleton"),
+        pytest.param(0.0, {"entry": ["a"]}, id="scalar-for-length-one"),
+        pytest.param([0.0], {}, id="length-one-for-scalar"),
+    ],
+)
+def test_evaluate_rejects_per_case_shape_mismatch(two_object_setup, returned, coords):
+    """Per-case values are never reshaped, even when their sizes match."""
+    problem = _shape_problem(two_object_setup, returned, coords)
+
+    with pytest.raises(ValueError, match="expected shape"):
+        problem.evaluate({})
+
+
+def test_shape_mismatch_names_the_offending_case(two_object_setup):
+    m1, m2, parameter_space, pipeline = two_object_setup
+    pipeline.add_evaluator(
+        lambda m: np.zeros((2, 3)) if m is m1 else np.zeros((3, 2)),
+        output_name="v",
+    )
+    metric_space = MetricSpace()
+    metric_space.add_objective(
+        Metric("v", coords={**TIME_COMPONENT, "case": [m1, m2]})
+    )
+    problem = Problem(parameter_space, metric_space, backend=pipeline)
+
+    with pytest.raises(
+        ValueError,
+        match=r"case 'm2': expected shape \(2, 3\) with dimensions "
+        r"\('time', 'component'\), got shape \(3, 2\)",
+    ):
+        problem.evaluate({})
+
+
+def test_shape_preserving_permutation_is_not_detected(two_object_setup):
+    """Documents the limit of the check: a transposed square value passes."""
+    returned = np.array([[1.0, 2.0], [3.0, 4.0]])
+    coords = {"time": ["t0", "t1"], "component": ["A", "B"]}
+    problem = _shape_problem(two_object_setup, returned.T, coords)
+
+    results = problem.evaluate({})
+
+    np.testing.assert_allclose(results["v"][..., 0], returned.T)
+
+
 def test_evaluate_selects_declared_case_subset(two_object_setup):
     m1, m2, parameter_space, pipeline = two_object_setup
     pipeline.add_evaluator(lambda m: m.value, output_name="v")

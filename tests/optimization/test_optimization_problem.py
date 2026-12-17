@@ -2453,3 +2453,60 @@ def test_optimizer_runs_with_dependency_undefined_outside_bounds(
     unresolvable = np.isnan(population.x.astype(float)).any(axis=1)
     assert unresolvable.any() == records_failures
     np.testing.assert_array_equal(population.f[unresolvable].ravel(), 0.5)
+
+
+# ── Objective shapes per case ─────────────────────────────────────────────────
+
+
+def _op_with_cases(n_cases, objective, n_objectives=1):
+    op = OptimizationProblem("shape", use_diskcache=False)
+    cases = [EvaluationObject(name=f"case_{i}") for i in range(n_cases)]
+    for case in cases:
+        op.add_evaluation_object(case)
+    op.add_variable("var_0", parameter_path="scalar_param", lb=0, ub=1)
+    op.add_objective(objective, name="f", n_objectives=n_objectives)
+    return op, cases
+
+
+@pytest.mark.parametrize(
+    "n_cases, n_values, declared_shape",
+    [(1, 1, ()), (1, 3, (3,)), (2, 1, (2,)), (2, 3, (2, 3))],
+)
+def test_cases_add_only_the_case_axis_to_an_objective(
+    n_cases, n_values, declared_shape
+):
+    """A single value stays a scalar per case; no length-one axis appears."""
+    cases = []
+
+    def objective(case):
+        offset = 10 * next(i for i, c in enumerate(cases) if c is case)
+        values = offset + np.arange(n_values, dtype=float)
+        return float(values[0]) if n_values == 1 else values
+
+    op, registered = _op_with_cases(n_cases, objective, n_objectives=n_values)
+    cases.extend(registered)
+    expected = (
+        10 * np.arange(n_cases)[:, None] + np.arange(n_values)
+    ).reshape(declared_shape)
+
+    metric = next(m for m in op.metric_space.metrics if m.name == "f")
+    result = op.evaluate({"var_0": 0.5})["f"]
+
+    assert metric.shape == declared_shape
+    assert np.shape(result) == declared_shape
+    np.testing.assert_allclose(result, expected)
+
+
+@pytest.mark.parametrize(
+    "returned",
+    [0.42, [0.42], np.array(0.42), np.array([0.42])],
+    ids=["float", "list", "0d-array", "1d-array"],
+)
+def test_single_value_objective_accepts_scalar_or_one_element(returned):
+    op, _ = _op_with_cases(2, lambda case: returned)
+
+    result = op.evaluate({"var_0": 0.5})["f"]
+
+    assert np.shape(result) == (2,)
+    np.testing.assert_allclose(result, [0.42, 0.42])
+    np.testing.assert_allclose(op.evaluate_objectives([0.5]), [0.42, 0.42])
