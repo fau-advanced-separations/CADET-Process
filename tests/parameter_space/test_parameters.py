@@ -321,6 +321,15 @@ def test_choice_domain_is_independent_of_caller_list():
         p.valid_values = ("fast",)
 
 
+@pytest.mark.parametrize(
+    "valid_values", [["fast", "fast", "slow"], [1, 2, 1.0]], ids=["equal", "1==1.0"]
+)
+def test_choice_rejects_duplicate_choices(valid_values):
+    """Equal choices are duplicates by the same equality ``validate`` uses."""
+    with pytest.raises(ValueError, match="duplicate choice"):
+        ChoiceParameter(name="mode", valid_values=valid_values)
+
+
 # ── LinearConstraint ──────────────────────────────────────────────────────────
 
 
