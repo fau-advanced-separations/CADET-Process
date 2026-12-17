@@ -820,9 +820,10 @@ class EvaluationPipeline:
             Requesting a subset exploits pipefunc's lazy evaluation: only the
             subgraph needed for the requested outputs is executed.
         bypass_cache : bool
-            When True, clear the pipeline cache before evaluating so all nodes
-            are recomputed from scratch.  Useful for debugging to confirm that
-            results are not stale.
+            When True, recompute every node for this call instead of reading
+            cached results.  The cache is not cleared: entries of other calls
+            stay intact and later calls without the flag still hit them.
+            Useful for debugging to confirm that results are not stale.
         cases : list, optional
             Restrict the run to these registered cases.  `None` runs all
             registered cases.  The return convention follows the selected
