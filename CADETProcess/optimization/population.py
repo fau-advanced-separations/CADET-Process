@@ -79,6 +79,12 @@ def _comparable(value: Any) -> Any:
     return value
 
 
+def _parameter_space_spec(population: Population) -> Any:
+    """Return the comparable parameter space declaration, `None` without a space."""
+    space = population.parameter_space
+    return None if space is None else _comparable(space.spec())
+
+
 def _hash_row(row: npt.ArrayLike) -> str:
     """Deterministic sha256 hex digest of one parameter row's values.
 
@@ -382,11 +388,10 @@ class Population:
         """Concatenate populations into a new one.
 
         All non-empty populations must share parameter columns, metric
-        columns, and the metric space declaration: metrics with their shapes
-        and labels, objective directions, and constraint bounds and
-        operators.  Rows are judged against the first population's metric
-        space, so a population declared differently would be misjudged.
-        Empty populations are ignored.
+        columns, and the declarations of both spaces as given by their
+        ``spec()``.  Rows are judged against the first population's spaces,
+        so a population declared differently would be misjudged.  Empty
+        populations are ignored.
         """
         populations = list(populations)
         if not populations:
@@ -396,16 +401,22 @@ class Population:
             return populations[0]
 
         first = non_empty[0]
-        spec_first = _comparable(first._metric_space_spec())
+        metric_spec = _comparable(first._metric_space.spec())
+        parameter_spec = _parameter_space_spec(first)
         for pop in non_empty[1:]:
             if list(pop._X) != list(first._X):
                 raise CADETProcessError("Parameter columns do not match.")
             if list(pop._metrics) != list(first._metrics):
                 raise CADETProcessError("Metric columns do not match.")
-            if _comparable(pop._metric_space_spec()) != spec_first:
+            if _comparable(pop._metric_space.spec()) != metric_spec:
                 raise CADETProcessError(
                     "Metric spaces are not compatible: metrics, objective "
                     "directions or constraints differ."
+                )
+            if _parameter_space_spec(pop) != parameter_spec:
+                raise CADETProcessError(
+                    "Parameter spaces are not compatible: parameters, "
+                    "dependencies, linear constraints or cases differ."
                 )
 
         X = {
@@ -1265,33 +1276,6 @@ class Population:
 
     # ── Serialization ─────────────────────────────────────────────────────────
 
-    def _metric_space_spec(self) -> Dict:
-        """Serializable description of the metric space."""
-        spec = Dict()
-        for i, metric in enumerate(self._metric_space.metrics):
-            entry = Dict()
-            entry.name = metric.name
-            entry.n_metrics = metric.n_metrics
-            entry.labels = list(metric.labels)
-            if metric.dims is not None:
-                entry.dims = list(metric.dims)
-                entry.coords = {
-                    dim: [str(c) for c in coords]
-                    for dim, coords in metric.coords.items()
-                }
-            spec.metrics[str(i)] = entry
-        for i, objective in enumerate(self._metric_space.objectives):
-            spec.objectives[str(i)] = Dict(
-                name=objective.name, minimize=int(objective.minimize)
-            )
-        for i, constraint in enumerate(self._metric_space.constraints):
-            spec.constraints[str(i)] = Dict(
-                name=constraint.name,
-                bounds=np.asarray(constraint.bounds),
-                comparison_operator=constraint.comparison_operator,
-            )
-        return spec
-
     @staticmethod
     def _metric_space_from_spec(spec: Mapping[str, Any]) -> MetricSpace:
         """Rebuild a ``MetricSpace`` from its serialized description."""
@@ -1342,7 +1326,7 @@ class Population:
         if self._metadata is not None:
             for name, values in self._metadata.items():
                 data.metadata[name] = np.asarray(values)
-        data.metric_space = self._metric_space_spec()
+        data.metric_space = self._metric_space.spec()
         return data
 
     @classmethod

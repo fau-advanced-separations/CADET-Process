@@ -19,6 +19,7 @@ from typing import Any, Literal, Optional
 
 import numpy as np
 import numpy.typing as npt
+from addict import Dict
 
 from CADETProcess.metric_space.metric import Metric
 from CADETProcess.parameter_space.normalize import NormalizerBase
@@ -434,6 +435,39 @@ class MetricSpace:
             )
             for name, values in validated.items()
         }
+
+    def spec(self) -> Dict:
+        """Return the declaration as plain, storable values.
+
+        Holds each metric's name, size, labels, dimensions and coordinates
+        (as strings), each objective's direction, and each constraint's
+        bounds and operator.  Results files store it, and equal declarations
+        give equal specs.  Normalizers are not part of it.
+        """
+        spec = Dict()
+        for i, metric in enumerate(self.metrics):
+            entry = Dict()
+            entry.name = metric.name
+            entry.n_metrics = metric.n_metrics
+            entry.labels = list(metric.labels)
+            if metric.dims is not None:
+                entry.dims = list(metric.dims)
+                entry.coords = {
+                    dim: [str(c) for c in coords]
+                    for dim, coords in metric.coords.items()
+                }
+            spec.metrics[str(i)] = entry
+        for i, objective in enumerate(self.objectives):
+            spec.objectives[str(i)] = Dict(
+                name=objective.name, minimize=int(objective.minimize)
+            )
+        for i, constraint in enumerate(self.constraints):
+            spec.constraints[str(i)] = Dict(
+                name=constraint.name,
+                bounds=np.asarray(constraint.bounds),
+                comparison_operator=constraint.comparison_operator,
+            )
+        return spec
 
     def __repr__(self) -> str:
         """Return a readable representation."""

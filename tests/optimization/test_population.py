@@ -323,6 +323,24 @@ def test_concat_rejects_other_constraint_bound():
         Population.concat([_single_row(loose), _single_row(tight)])
 
 
+def test_concat_rejects_other_parameter_bounds(objective_space):
+    """Bound violations would be measured against the first space's bounds."""
+    narrow, wide = ParameterSpace(), ParameterSpace()
+    narrow.add_parameter(RangedParameter("a", lb=0.0, ub=1.0))
+    wide.add_parameter(RangedParameter("a", lb=0.0, ub=10.0))
+
+    def row(parameter_space):
+        return Population(
+            X={"a": [5.0]},
+            metrics={"f": [1.0]},
+            metric_space=objective_space,
+            parameter_space=parameter_space,
+        )
+
+    with pytest.raises(CADETProcessError, match="Parameter spaces are not"):
+        Population.concat([row(wide), row(narrow)])
+
+
 def test_concat_ignores_empty(objective_space, population):
     combined = Population.concat(
         [Population.empty(metric_space=objective_space), population]
@@ -713,7 +731,7 @@ def test_metric_space_spec_restores_axis_order_from_sorted_coords():
     """HDF5 stores groups sorted by key; the stored dims restore the axis order."""
     space = MetricSpace()
     space.add_metric(Metric("v", coords={"stage": ["1", "2", "3"], "case": ["a", "b"]}))
-    spec = Population._metric_space_spec(Population.empty(metric_space=space))
+    spec = space.spec()
     metric = spec["metrics"]["0"]
     metric["coords"] = dict(sorted(metric["coords"].items()))
 
