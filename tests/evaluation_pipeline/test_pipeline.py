@@ -1065,6 +1065,24 @@ def test_mapped_bypass_cache_forces_recompute():
     assert len(calls) == 4  # bypass busts the cache for every object
 
 
+def test_mapped_bypass_cache_keeps_existing_entries():
+    """Bypassing recomputes one call; it does not clear the cache."""
+    space = _make_space(Model(value=1.0), Model(value=2.0))
+    calls = []
+    pipeline = EvaluationPipeline(space)
+    pipeline.add_evaluator(
+        lambda model: calls.append(model.value) or model.value * 10,
+        output_name="scaled",
+        mapspec="evaluation_contexts[case] -> scaled[case]",
+    )
+
+    pipeline.evaluate({}, output_names=["scaled"])
+    pipeline.evaluate({}, output_names=["scaled"], bypass_cache=True)
+    pipeline.evaluate({}, output_names=["scaled"])
+
+    assert len(calls) == 4  # the third call hits the first call's entries
+
+
 def test_mapped_shared_upstream_reused_across_requests():
     # A simulation computed for one target set is reused when a different target
     # set (a separate subpipeline) is requested for the same x.
