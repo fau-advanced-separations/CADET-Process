@@ -179,8 +179,9 @@ class Problem:
             Values for the independent parameters by name, in physical units.
         output_names : list[str], optional
             Declared metric names to evaluate.  `None` evaluates all
-            declared metrics.  A pipeline backend only executes the
-            subgraph the requested metrics need.
+            declared metrics.  An empty list requests nothing and returns an
+            empty dict.  A pipeline backend only executes the subgraph the
+            requested metrics need.
 
         Returns
         -------
@@ -197,7 +198,8 @@ class Problem:
             If a value lies outside its parameter's bounds by more than
             round-off: the candidate is outside the search space.
         ValueError
-            If *output_names* contains an undeclared name, the assignment
+            If no metrics are declared and *output_names* is `None`,
+            *output_names* contains an undeclared name, the assignment
             violates the input contract or a parameter's domain, the backend
             result misses a declared metric, or a value does not match its
             declared shape.
@@ -208,6 +210,11 @@ class Problem:
                 "or use with_evaluator."
             )
         metrics = self._metric_space.metrics
+        if output_names is None and not metrics:
+            raise ValueError(
+                "The metric space declares no metrics, so there is nothing to "
+                "evaluate; pass output_names=[] to request no outputs explicitly."
+            )
         if output_names is not None:
             declared = {m.name for m in metrics}
             unknown = [t for t in output_names if t not in declared]

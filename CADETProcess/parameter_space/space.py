@@ -40,6 +40,7 @@ from typing import Any, Optional
 
 import numpy as np
 import numpy.typing as npt
+from addict import Dict
 
 from CADETProcess.CADETProcessError import CADETProcessError
 from CADETProcess.dataStructure.parameter import ParameterDomainError
@@ -1009,26 +1010,6 @@ class ParameterSpace:
             return None
         return mapper.get_value()
 
-    def set_value(self, name: str, value: Any) -> None:
-        """Write *value* directly for a single parameter by name.
-
-        Validates the value but does not resolve dependencies.  Use
-        ``set_values`` to write a full independent assignment with dependency
-        resolution.
-
-        Raises
-        ------
-        KeyError
-            If no parameter named *name* is registered.
-        TypeError, ValueError
-            If *value* fails the parameter's ``validate`` check.
-        """
-        p = self._get_parameter(name)
-        value = p.validate(value)
-        mapper = self._mappers.get(name)
-        if mapper is not None:
-            mapper.set_value(value)
-
     def _get_parameter(self, name: str) -> ParameterBase:
         """Return the parameter object for *name*, raising KeyError if absent."""
         for p in self._parameters:
@@ -1124,6 +1105,52 @@ class ParameterSpace:
         from CADETProcess.parameter_space.sampling import _full_factorial
 
         return _full_factorial(self, levels, include_dependent=include_dependent)
+
+    def spec(self) -> Dict:
+        """Return the declaration as plain, storable values.
+
+        Holds each parameter's name and domain (type, bounds, normalization
+        and significant digits, or the choices as strings), each dependency
+        as the names it connects, each linear constraint's parameter names,
+        coefficients and right-hand side, and the case names.  Equal
+        declarations give equal specs.  A dependency's transform is not part
+        of it: functions cannot be compared or stored, so two dependencies
+        over the same parameters give the same spec.
+        """
+        spec = Dict()
+        for i, parameter in enumerate(self._parameters):
+            entry = Dict(name=parameter.name)
+            if isinstance(parameter, ChoiceParameter):
+                entry.kind = "choice"
+                entry.valid_values = [str(v) for v in parameter.valid_values]
+            else:
+                entry.kind = "ranged"
+                entry.parameter_type = parameter.parameter_type.__name__
+                entry.lb = parameter.lb
+                entry.ub = parameter.ub
+                if parameter.normalization is not None:
+                    entry.normalization = parameter.normalization
+                if parameter.significant_digits is not None:
+                    entry.significant_digits = parameter.significant_digits
+            spec.parameters[str(i)] = entry
+        for i, dependency in enumerate(self._dependencies):
+            spec.dependencies[str(i)] = Dict(
+                dependent=dependency.dependent_parameter.name,
+                independent=[p.name for p in dependency.independent_parameters],
+            )
+        for key, constraints in (
+            ("linear_constraints", self._linear_constraints),
+            ("linear_equality_constraints", self._linear_equality_constraints),
+        ):
+            for i, constraint in enumerate(constraints):
+                spec[key][str(i)] = Dict(
+                    parameters=[p.name for p in constraint.parameters],
+                    lhs=np.asarray(constraint.lhs, dtype=float),
+                    b=constraint.b,
+                )
+        if self._cases:
+            spec.cases = [str(case) for case in self._cases]
+        return spec
 
     def __repr__(self) -> str:
         """Return a readable representation."""

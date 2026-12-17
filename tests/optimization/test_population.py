@@ -290,6 +290,57 @@ def test_concat_mismatched_columns_raises(objective_space):
         Population.concat([p1, p2])
 
 
+def _single_row(metric_space):
+    return Population(X={"a": [1.0]}, metrics={"f": [5.0]}, metric_space=metric_space)
+
+
+def test_concat_accepts_equal_declarations_in_separate_spaces():
+    first, second = MetricSpace(), MetricSpace()
+    for space in (first, second):
+        space.add_objective(Metric("f"), minimize=False)
+
+    combined = Population.concat([_single_row(first), _single_row(second)])
+
+    np.testing.assert_allclose(combined.f_minimized, [[-5.0], [-5.0]])
+
+
+def test_concat_rejects_other_objective_direction():
+    """A maximized row would be re-judged as minimized against the first space."""
+    minimizing, maximizing = MetricSpace(), MetricSpace()
+    minimizing.add_objective(Metric("f"))
+    maximizing.add_objective(Metric("f"), minimize=False)
+
+    with pytest.raises(CADETProcessError, match="not compatible"):
+        Population.concat([_single_row(minimizing), _single_row(maximizing)])
+
+
+def test_concat_rejects_other_constraint_bound():
+    loose, tight = MetricSpace(), MetricSpace()
+    loose.add_constraint(Metric("f"), bound=10.0)
+    tight.add_constraint(Metric("f"), bound=1.0)
+
+    with pytest.raises(CADETProcessError, match="not compatible"):
+        Population.concat([_single_row(loose), _single_row(tight)])
+
+
+def test_concat_rejects_other_parameter_bounds(objective_space):
+    """Bound violations would be measured against the first space's bounds."""
+    narrow, wide = ParameterSpace(), ParameterSpace()
+    narrow.add_parameter(RangedParameter("a", lb=0.0, ub=1.0))
+    wide.add_parameter(RangedParameter("a", lb=0.0, ub=10.0))
+
+    def row(parameter_space):
+        return Population(
+            X={"a": [5.0]},
+            metrics={"f": [1.0]},
+            metric_space=objective_space,
+            parameter_space=parameter_space,
+        )
+
+    with pytest.raises(CADETProcessError, match="Parameter spaces are not"):
+        Population.concat([row(wide), row(narrow)])
+
+
 def test_concat_ignores_empty(objective_space, population):
     combined = Population.concat(
         [Population.empty(metric_space=objective_space), population]
@@ -680,7 +731,7 @@ def test_metric_space_spec_restores_axis_order_from_sorted_coords():
     """HDF5 stores groups sorted by key; the stored dims restore the axis order."""
     space = MetricSpace()
     space.add_metric(Metric("v", coords={"stage": ["1", "2", "3"], "case": ["a", "b"]}))
-    spec = Population._metric_space_spec(Population.empty(metric_space=space))
+    spec = space.spec()
     metric = spec["metrics"]["0"]
     metric["coords"] = dict(sorted(metric["coords"].items()))
 

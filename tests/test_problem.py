@@ -83,6 +83,20 @@ def test_evaluate_without_backend_raises(yield_and_purity_space):
         problem.evaluate({})
 
 
+def test_evaluate_without_declared_metrics_raises():
+    """Nothing would run, so returning an empty result would hide the mistake."""
+    problem = Problem(backend=StubBackend({"yield": 0.8}))
+    with pytest.raises(ValueError, match="declares no metrics"):
+        problem.evaluate({})
+
+
+def test_evaluate_with_empty_output_names_returns_nothing(yield_and_purity_space):
+    problem = Problem(
+        metric_space=yield_and_purity_space, backend=StubBackend({"yield": 0.8})
+    )
+    assert problem.evaluate({}, output_names=[]) == {}
+
+
 def test_evaluate_returns_declared_metrics_and_drops_intermediates(
     yield_and_purity_space,
 ):
