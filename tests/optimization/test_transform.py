@@ -139,6 +139,23 @@ class Test_Transformer(unittest.TestCase):
         self.assertFalse(transform.use_linear)
         self.assertTrue(transform.use_log)
 
+    def test_log_bounds_round_off(self):
+        # These bounds map onto the other space's bounds with round-off.
+        transform = NormLogTransformer(1e-3, 100.0)
+        self.assertEqual(transform.untransform(1.0), 100.0)
+        self.assertEqual(transform.untransform(0.0), 1e-3)
+
+        transform = NormLogTransformer(-15.159741464582249, 4519.824618363038)
+        self.assertEqual(transform.transform(-15.159741464582249), 0.0)
+        self.assertEqual(transform.transform(4519.824618363038), 1.0)
+
+        # Values outside the bounds are still extrapolated, not clipped.
+        transform = NormLogTransformer(
+            1e-3, 100.0, allow_extended_input=True, allow_extended_output=True
+        )
+        self.assertGreater(transform.untransform(1.1), 100.0)
+        self.assertLess(transform.transform(1e-4), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
