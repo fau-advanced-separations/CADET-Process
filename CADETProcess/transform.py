@@ -29,6 +29,23 @@ from CADETProcess import plotting
 from CADETProcess.numerics import round_to_significant_digits
 
 
+def _clip_to_bounds(
+    y: float | np.ndarray,
+    x: float | np.ndarray,
+    lb_x: float | np.ndarray,
+    ub_x: float | np.ndarray,
+    lb_y: float | np.ndarray,
+    ub_y: float | np.ndarray,
+) -> float | np.ndarray:
+    """Clip mapped values to [lb_y, ub_y] where the original values are in bounds.
+
+    Round-off can map a value on a bound slightly past the bound of the other space.
+    Values outside [lb_x, ub_x] are not changed.
+    """
+    inside = (lb_x <= x) & (x <= ub_x)
+    return np.where(inside, np.clip(y, lb_y, ub_y), y)[()]
+
+
 class TransformerBase(ABC):
     """
     Base class for parameter transformation.
@@ -166,7 +183,9 @@ class TransformerBase(ABC):
         ):
             raise ValueError("Value exceeds input bounds.")
 
-        x = self._transform(x)
+        x = _clip_to_bounds(
+            self._transform(x), x, self.lb_input, self.ub_input, self.lb, self.ub
+        )
 
         if not self.allow_extended_output and not np.all(
             (self.lb <= x) & (x <= self.ub)
@@ -224,7 +243,9 @@ class TransformerBase(ABC):
         ):
             raise ValueError("Value exceeds output bounds.")
 
-        x_ = self._untransform(x_)
+        x_ = _clip_to_bounds(
+            self._untransform(x_), x_, self.lb, self.ub, self.lb_input, self.ub_input
+        )
         x_ = round_to_significant_digits(x_, digits=significant_digits)
 
         if (
