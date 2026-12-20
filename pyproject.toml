@@ -66,7 +66,10 @@ dev = [
 
 [project.optional-dependencies]
 ax = [
-    "ax-platform >=0.3.5,<0.5.0"
+    "ax-platform >=0.3.5,<0.5.0",
+    # The ax cap pins linear-operator 0.5.3, which uses torch.jit.script,
+    # removed in torch 2.16. Drop with the ax extra in v0.14.
+    "torch <2.16",
 ]
 ipopt = [
     "cyipopt",
