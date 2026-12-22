@@ -437,12 +437,11 @@ class MetricSpace:
         }
 
     def spec(self) -> Dict:
-        """Return the declaration as plain, storable values.
+        """Return the declaration for compatibility checks.
 
         Holds each metric's name, size, labels, dimensions and coordinates
-        (as strings), each objective's direction, and each constraint's
-        bounds and operator.  Results files store it, and equal declarations
-        give equal specs.  Normalizers are not part of it.
+        along with objective directions and constraint bounds and operators.
+        Coordinate values retain their types. Normalizers are omitted.
         """
         spec = Dict()
         for i, metric in enumerate(self.metrics):
@@ -452,10 +451,7 @@ class MetricSpace:
             entry.labels = list(metric.labels)
             if metric.dims is not None:
                 entry.dims = list(metric.dims)
-                entry.coords = {
-                    dim: [str(c) for c in coords]
-                    for dim, coords in metric.coords.items()
-                }
+                entry.coords = metric.coords
             spec.metrics[str(i)] = entry
         for i, objective in enumerate(self.objectives):
             spec.objectives[str(i)] = Dict(

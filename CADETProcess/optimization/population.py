@@ -55,7 +55,7 @@ def _decode(value: Any) -> Any:
     if isinstance(value, bytes):
         return value.decode()
     if isinstance(value, np.ndarray) and value.dtype.kind == "S":
-        return value.astype(str)
+        return np.char.decode(value, "utf-8")
     return value
 
 
@@ -234,8 +234,21 @@ class Population:
         """Validate and freeze the columnar storage."""
         X_cols: dict[str, np.ndarray] = {}
         n: Optional[int] = None
+        space = self._parameter_space
+        choices = {
+            parameter.name: parameter
+            for parameter in (() if space is None else space.categorical_parameters)
+        }
         for name, values in dict(X).items():
-            col = _as_column(values)
+            if name in choices:
+                parameter = choices[name]
+                values = np.asarray(values, dtype=object).reshape(-1)
+                col = np.asarray(
+                    [parameter._typed_value(value) for value in values],
+                    dtype=np.int64 if parameter.parameter_type is int else parameter.parameter_type,
+                )
+            else:
+                col = _as_column(values)
             if n is None:
                 n = len(col)
             elif len(col) != n:
@@ -389,7 +402,8 @@ class Population:
 
         All non-empty populations must share parameter columns, metric
         columns, and the declarations of both spaces as given by their
-        ``spec()``.  Rows are judged against the first population's spaces,
+        ``spec()``. Registered cases must also match by identity in registration
+        order. Rows are judged against the first population's spaces,
         so a population declared differently would be misjudged.  Empty
         populations are ignored.
         """
@@ -403,6 +417,8 @@ class Population:
         first = non_empty[0]
         metric_spec = _comparable(first._metric_space.spec())
         parameter_spec = _parameter_space_spec(first)
+        first_space = first.parameter_space
+        first_cases = [] if first_space is None else first_space.cases
         for pop in non_empty[1:]:
             if list(pop._X) != list(first._X):
                 raise CADETProcessError("Parameter columns do not match.")
@@ -412,6 +428,14 @@ class Population:
                 raise CADETProcessError(
                     "Metric spaces are not compatible: metrics, objective "
                     "directions or constraints differ."
+                )
+            space = pop.parameter_space
+            cases = [] if space is None else space.cases
+            if len(cases) != len(first_cases) or any(
+                case is not first_case for case, first_case in zip(cases, first_cases)
+            ):
+                raise CADETProcessError(
+                    "Parameter spaces are not compatible: registered cases differ."
                 )
             if _parameter_space_spec(pop) != parameter_spec:
                 raise CADETProcessError(
@@ -613,14 +637,16 @@ class Population:
         """2-D projection of the parameter columns, ``(n, n_parameters)``.
 
         Column order follows ``parameter_space`` when present, otherwise
-        insertion order.  The dtype is float when all columns are numeric,
-        object otherwise.
+        insertion order. The dtype is float for purely numerical columns
+        and object when needed to preserve categorical values.
         """
         names = self._aligned_names()
         if not names:
             return np.empty((self._n, 0))
         columns = [self._X[name] for name in names]
-        if all(col.dtype.kind in "fiub" for col in columns):
+        space = self._parameter_space
+        has_choices = space is not None and bool(space.categorical_parameters)
+        if not has_choices and all(col.dtype.kind in "fiub" for col in columns):
             return np.column_stack([col.astype(float) for col in columns])
         return np.column_stack([col.astype(object) for col in columns])
 
@@ -668,7 +694,10 @@ class Population:
         names = self._independent_names
         if not names:
             return np.empty((self._n, 0))
-        return np.column_stack([self._X[name] for name in names])
+        columns = [self._X[name] for name in names]
+        if self._require_parameter_space().categorical_parameters:
+            columns = [column.astype(object) for column in columns]
+        return np.column_stack(columns)
 
     @property
     def x_transformed(self) -> np.ndarray:
@@ -954,13 +983,18 @@ class Population:
     def is_similar(self, i: int, j: int, tol: float = 1e-1) -> bool:
         """Return True when rows *i* and *j* are similar within relative *tol*.
 
-        Numeric parameter columns and all metric values are compared with
-        ``np.allclose``; non-numeric (categorical) columns must be equal.
+        Ranged parameter columns and metric values are compared with
+        ``np.allclose``. Categorical values must be equal.
         """
         if not tol:
             return False
-        for column in self._X.values():
-            if column.dtype.kind in "fiub":
+        space = self._parameter_space
+        choices = {
+            parameter.name
+            for parameter in (() if space is None else space.categorical_parameters)
+        }
+        for name, column in self._X.items():
+            if name not in choices and column.dtype.kind in "fiub":
                 if not np.allclose(
                     float(column[i]), float(column[j]), rtol=tol
                 ):
@@ -1320,13 +1354,22 @@ class Population:
         for name, column in self._X.items():
             if column.dtype == object:
                 column = column.astype(str)
+            if column.dtype.kind == "U":
+                column = np.char.encode(column, "utf-8")
             data.X[name] = np.asarray(column)
         for name, values in self._metrics.items():
             data.metrics[name] = np.asarray(values)
         if self._metadata is not None:
             for name, values in self._metadata.items():
                 data.metadata[name] = np.asarray(values)
-        data.metric_space = self._metric_space.spec()
+        metric_spec = self._metric_space.spec()
+        for entry in metric_spec.get("metrics", {}).values():
+            if "coords" in entry:
+                entry.coords = {
+                    dim: [str(value) for value in values]
+                    for dim, values in entry.coords.items()
+                }
+        data.metric_space = metric_spec
         return data
 
     @classmethod
