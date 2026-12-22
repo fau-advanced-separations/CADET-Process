@@ -351,24 +351,69 @@ class ChoiceParameter(ParameterBase):
     name : str
         Unique parameter name.
     valid_values : list
-        Allowed choices.  Any value not in this list is rejected. Choices
-        must be distinct: a repeated choice would be sampled more often.
+        Distinct allowed choices of one supported scalar type.
+    parameter_type : type, optional
+        str, int, float or bool. Inferred from the first choice when omitted.
+        NumPy scalar equivalents are accepted. Integers must fit in signed
+        64 bits, floats must be finite float64 values, and strings cannot
+        contain NUL characters.
     """
 
-    def __init__(self, name: str, valid_values: list[Any]) -> None:
+    def __init__(
+        self, name: str, valid_values: list[Any], parameter_type: type | None = None
+    ) -> None:
         super().__init__(name)
         if not valid_values:
-            raise ValueError(
-                f"Parameter {name!r}: valid_values must not be empty."
-            )
-        valid_values = tuple(valid_values)
-        for i, choice in enumerate(valid_values):
-            if any(choice == earlier for earlier in valid_values[:i]):
+            raise ValueError(f"Parameter {name!r}: valid_values must not be empty.")
+        if parameter_type is None:
+            parameter_type = self._scalar_type(valid_values[0])
+        if parameter_type not in (str, int, float, bool):
+            raise ValueError(f"Parameter {name!r}: expected str, int, float or bool.")
+        self._parameter_type = parameter_type
+        choices = []
+        for choice in valid_values:
+            value = self._typed_value(choice)
+            if value in choices:
                 raise ValueError(
-                    f"Parameter {name!r}: duplicate choice {choice!r} in "
+                    f"Parameter {name!r}: duplicate choice {value!r} in "
                     f"valid_values {list(valid_values)!r}."
                 )
-        self._valid_values = valid_values
+            choices.append(value)
+        self._valid_values = tuple(choices)
+
+    @staticmethod
+    def _scalar_type(value: Any) -> type:
+        if isinstance(value, np.bool_):
+            return bool
+        if isinstance(value, np.integer):
+            return int
+        if isinstance(value, np.floating):
+            return float
+        if isinstance(value, np.str_):
+            return str
+        return type(value)
+
+    def _typed_value(self, value: Any) -> Any:
+        if self._scalar_type(value) is not self.parameter_type:
+            raise ValueError(
+                f"Parameter {self.name!r}: {value!r} is not a valid choice type; "
+                f"expected {self.parameter_type.__name__}."
+            )
+        canonical = self.parameter_type(value)
+        if self.parameter_type is float and (
+            not math.isfinite(canonical) or canonical != value
+        ):
+            raise ValueError(f"Parameter {self.name!r}: expected a finite float64 value.")
+        if self.parameter_type is int and not -(2**63) <= canonical < 2**63:
+            raise ValueError(f"Parameter {self.name!r}: expected a signed 64-bit integer.")
+        if self.parameter_type is str and "\0" in canonical:
+            raise ValueError(f"Parameter {self.name!r}: string choices cannot contain NUL.")
+        return canonical
+
+    @property
+    def parameter_type(self) -> type:
+        """Scalar type shared by all choices."""
+        return self._parameter_type
 
     @property
     def valid_values(self) -> tuple[Any, ...]:
@@ -383,6 +428,7 @@ class ChoiceParameter(ParameterBase):
         ValueError
             If *value* equals none of ``valid_values``.
         """
+        value = self._typed_value(value)
         for choice in self._valid_values:
             if value == choice:
                 return choice

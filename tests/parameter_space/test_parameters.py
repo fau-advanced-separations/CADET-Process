@@ -322,12 +322,37 @@ def test_choice_domain_is_independent_of_caller_list():
 
 
 @pytest.mark.parametrize(
-    "valid_values", [["fast", "fast", "slow"], [1, 2, 1.0]], ids=["equal", "1==1.0"]
+    "valid_values", [["fast", "fast", "slow"], [1, 2, np.int64(1)]]
 )
 def test_choice_rejects_duplicate_choices(valid_values):
     """Equal choices are duplicates by the same equality ``validate`` uses."""
     with pytest.raises(ValueError, match="duplicate choice"):
         ChoiceParameter(name="mode", valid_values=valid_values)
+
+
+def test_choice_infers_scalar_type():
+    parameter = ChoiceParameter("a", [np.int64(1), 2])
+    assert parameter.parameter_type is int
+    with pytest.raises(ValueError, match="expected int"):
+        parameter.validate(True)
+
+
+@pytest.mark.parametrize("choices", [[1, "1"], [1, True], [1, 1.0], [1.0, np.nan]])
+def test_choice_rejects_inconsistent_or_nonfinite_choices(choices):
+    with pytest.raises(ValueError):
+        ChoiceParameter("a", choices)
+
+
+def test_choice_accepts_a_fixed_boolean():
+    parameter = ChoiceParameter("a", [True], parameter_type=bool)
+    assert parameter.validate(np.bool_(True)) is True
+    with pytest.raises(ValueError, match="not a valid choice"):
+        parameter.validate(False)
+
+
+def test_choice_checks_explicit_type_without_coercion():
+    with pytest.raises(ValueError, match="expected str"):
+        ChoiceParameter("a", [1, 2], parameter_type=str)
 
 
 # ── LinearConstraint ──────────────────────────────────────────────────────────

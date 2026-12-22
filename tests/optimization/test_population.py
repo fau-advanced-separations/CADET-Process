@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from cadet import H5
 from CADETProcess import CADETProcessError
 from CADETProcess.metric_space import Metric, MetricSpace
 from CADETProcess.optimization import IndividualView, ParetoFront, Population
@@ -339,6 +340,96 @@ def test_concat_rejects_other_parameter_bounds(objective_space):
 
     with pytest.raises(CADETProcessError, match="Parameter spaces are not"):
         Population.concat([row(wide), row(narrow)])
+
+
+def test_concat_compares_registered_cases_by_identity_and_order(objective_space):
+    class Case:
+        def __str__(self):
+            return "Run"
+
+    def row(*cases):
+        space = ParameterSpace()
+        space.add_parameter(RangedParameter("a", lb=0, ub=2))
+        for case in cases:
+            space.add_case(case)
+        return Population(
+            X={"a": [1.0]},
+            metrics={"f": [1.0]},
+            metric_space=objective_space,
+            parameter_space=space,
+        )
+
+    first, second = Case(), Case()
+    original = row(first, second)
+    assert len(Population.concat([original, row(first, second)])) == 2
+
+    for other in (row(Case(), second), row(second, first), row(first)):
+        with pytest.raises(CADETProcessError, match="registered cases differ"):
+            Population.concat([original, other])
+
+
+def test_concat_rejects_integer_and_string_choices(objective_space):
+    def row(choice):
+        space = ParameterSpace()
+        space.add_parameter(ChoiceParameter("a", [choice]))
+        return Population(
+            X={"a": [choice]},
+            metrics={"f": [1.0]},
+            metric_space=objective_space,
+            parameter_space=space,
+        )
+
+    with pytest.raises(CADETProcessError, match="Parameter spaces are not"):
+        Population.concat([row(1), row("1")])
+
+
+@pytest.mark.parametrize(
+    "choices", [["ä", "β"], [1, 2], [1.5, 2.5], [False, True]]
+)
+def test_population_round_trips_typed_choices(choices, objective_space, tmp_path):
+    space = ParameterSpace()
+    space.add_parameter(ChoiceParameter("a", choices))
+    original = Population(
+        X={"a": choices},
+        metrics={"f": [1.0, 1.0]},
+        metric_space=objective_space,
+        parameter_space=space,
+    )
+    checkpoint = H5()
+    checkpoint.filename = tmp_path / "population.h5"
+    checkpoint.root = original.to_dict()
+    checkpoint.save()
+    if hasattr(checkpoint, "load_from_file"):
+        checkpoint.load_from_file()
+    else:
+        checkpoint.load()
+
+    restored = Population.from_dict(
+        checkpoint.root, metric_space=objective_space, parameter_space=space
+    )
+
+    assert restored.X["a"].tolist() == choices
+    assert [type(value) for value in restored.X["a"].tolist()] == [
+        type(value) for value in choices
+    ]
+    assert restored.is_feasible().all()
+    combined = Population.concat([restored[:1], restored[1:]])
+    assert combined.x[:, 0].tolist() == choices
+    assert combined.x_independent[:, 0].tolist() == choices
+    assert not combined.is_similar(0, 1, tol=1.0)
+
+
+def test_concat_rejects_integer_and_string_metric_coordinates():
+    def row(coordinate):
+        space = MetricSpace()
+        space.add_objective(Metric("f", coords={"stage": [coordinate]}))
+        return Population(X={"a": [1.0]}, metrics={"f": [[5.0]]}, metric_space=space)
+
+    numeric = row(1)
+    stored = numeric.to_dict()["metric_space"]["metrics"]["0"]
+    assert stored["coords"] == {"stage": ["1"]}
+    with pytest.raises(CADETProcessError, match="Metric spaces are not"):
+        Population.concat([numeric, row("1")])
 
 
 def test_concat_ignores_empty(objective_space, population):

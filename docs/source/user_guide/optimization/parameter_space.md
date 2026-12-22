@@ -243,9 +243,19 @@ fig.tight_layout()
 
 ### Integer and Categorical Parameters
 
-Integer parameters are declared with `int` as the parameter type; sampled assignments carry proper `int` values.
-Categorical parameters are declared as {class}`~CADETProcess.parameter_space.ChoiceParameter` and have no numeric position; samplers draw them alongside the numeric dimensions.
-The quasi-Monte-Carlo samplers treat each categorical parameter as an extra design dimension, so category counts come out balanced.
+Declare a bounded integer parameter with `RangedParameter(..., int, ...)`.
+Sampled assignments contain integer values for that parameter.
+Declare a finite set of alternatives with {class}`~CADETProcess.parameter_space.ChoiceParameter`, even when the alternatives are numbers.
+
+All choices in a categorical parameter must have the same scalar type.
+The supported types are `str`, `int`, `float`, and `bool`.
+The type is inferred from the first choice unless `parameter_type` is supplied explicitly.
+For example, `[1, 2]` declares integer choices and `["1", "2"]` declares string choices.
+A mixed list such as `[1, "2"]` raises an error, even if a type is supplied explicitly.
+
+Samplers draw choices alongside numerical parameters.
+The quasi-Monte-Carlo samplers use one design dimension per categorical parameter to balance the category counts.
+The bundled optimizers currently reject problems with independent integer or categorical variables.
 
 ```{code-cell} ipython3
 from CADETProcess.parameter_space import ChoiceParameter

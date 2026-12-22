@@ -794,8 +794,6 @@ class ParameterSpace:
     @staticmethod
     def _in_domain(parameter: ParameterBase, value: Any) -> bool:
         """Return whether *value* has a valid type or choice, ignoring bounds."""
-        if isinstance(parameter, ChoiceParameter):
-            return value in parameter.valid_values
         try:
             parameter.validate(value)
         except TypeError:
@@ -1107,10 +1105,10 @@ class ParameterSpace:
         return _full_factorial(self, levels, include_dependent=include_dependent)
 
     def spec(self) -> Dict:
-        """Return the declaration as plain, storable values.
+        """Return the declaration for compatibility checks.
 
         Holds each parameter's name and domain (type, bounds, normalization
-        and significant digits, or the choices as strings), each dependency
+        and significant digits, or the original choice values), each dependency
         as the names it connects, each linear constraint's parameter names,
         coefficients and right-hand side, and the case names.  Equal
         declarations give equal specs.  A dependency's transform is not part
@@ -1122,7 +1120,8 @@ class ParameterSpace:
             entry = Dict(name=parameter.name)
             if isinstance(parameter, ChoiceParameter):
                 entry.kind = "choice"
-                entry.valid_values = [str(v) for v in parameter.valid_values]
+                entry.parameter_type = parameter.parameter_type.__name__
+                entry.valid_values = list(parameter.valid_values)
             else:
                 entry.kind = "ranged"
                 entry.parameter_type = parameter.parameter_type.__name__
