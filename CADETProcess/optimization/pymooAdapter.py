@@ -366,6 +366,7 @@ class RepairIndividuals(Repair):
     ) -> None:
         """Initialize repair individual object."""
         self.optimizer = optimizer
+        self._random_state = np.random.default_rng(optimizer.seed)
         self.optimization_problem = optimization_problem
         super().__init__(*args, **kwargs)
 
@@ -383,7 +384,9 @@ class RepairIndividuals(Repair):
             ):
                 if X_new is None:
                     X_new = self.optimization_problem.create_initial_values(
-                        len(X), include_dependent_variables=False
+                        len(X),
+                        seed=int(self._random_state.integers(0, 2**32)),
+                        include_dependent_variables=False,
                     )
                 x_new = X_new[i, :]
                 X[i, :] = self.optimization_problem.transform(x_new)
