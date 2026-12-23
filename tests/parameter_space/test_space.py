@@ -239,6 +239,29 @@ def test_dependency_unregistered_parameter_raises(space_with_column):
         space_with_column.add_dependency(b, [a], transform=lambda x: x)
 
 
+def test_dependency_rejects_unregistered_objects_with_registered_names():
+    space = ParameterSpace()
+    a = RangedParameter("a", float, lb=0.0, ub=10.0)
+    b = RangedParameter("b", float, lb=0.0, ub=10.0)
+    space.add_parameter(a)
+    space.add_parameter(b)
+
+    for dependent, independent in ((a, b), (b, a)):
+        duplicate = RangedParameter(dependent.name, float, lb=0.0, ub=10.0)
+        with pytest.raises(ValueError, match="not registered"):
+            space.add_dependency(duplicate, [independent], transform=float)
+        with pytest.raises(ValueError, match="not registered"):
+            space.add_dependency(independent, [duplicate], transform=float)
+
+
+def test_constraint_rejects_unregistered_object_with_registered_name():
+    space = ParameterSpace()
+    space.add_parameter(RangedParameter("a", float, lb=0.0, ub=10.0))
+    duplicate = RangedParameter("a", float, lb=0.0, ub=10.0)
+    with pytest.raises(ValueError, match="not registered"):
+        space.add_linear_constraint(LinearConstraint([duplicate], lhs=[1.0], b=5.0))
+
+
 # ── bounds ────────────────────────────────────────────────────────────────────
 
 

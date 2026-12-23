@@ -39,7 +39,6 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Optional
 
 import numpy as np
-import numpy.typing as npt
 from addict import Dict
 
 from CADETProcess.CADETProcessError import CADETProcessError
@@ -296,9 +295,9 @@ class ParameterSpace:
         ValueError
             If the dependency would introduce a cycle.
         """
-        all_names = {p.name for p in self._parameters}
+        registered = {p.name: p for p in self._parameters}
         for p in [dependent, *independent_parameters]:
-            if p.name not in all_names:
+            if registered.get(p.name) is not p:
                 raise ValueError(
                     f"Parameter {p.name!r} is not registered with this space."
                 )
@@ -582,11 +581,11 @@ class ParameterSpace:
         """Raise if any constrained parameter is not a registered RangedParameter."""
         registered = {p.name: p for p in self._parameters}
         for p in constraint.parameters:
-            if p.name not in registered:
+            if registered.get(p.name) is not p:
                 raise ValueError(
                     f"Constraint parameter {p.name!r} is not registered with this space."
                 )
-            if not isinstance(registered[p.name], RangedParameter):
+            if not isinstance(p, RangedParameter):
                 raise TypeError(
                     f"Constraint parameter {p.name!r} is not a RangedParameter; "
                     "linear constraints require numeric parameters."
@@ -907,7 +906,6 @@ class ParameterSpace:
         assignment: Mapping[str, Any],
         *,
         validate_bounds: bool = False,
-        tol: float | npt.ArrayLike = 0.0,
     ) -> None:
         """Resolve dependent parameters, validate, and write into the targets.
 
@@ -927,9 +925,6 @@ class ParameterSpace:
         validate_bounds : bool
             When True, check that the resolved values satisfy parameter bounds
             before writing.
-        tol : float or array-like
-            Per-parameter (or uniform) tolerance added to each bound when
-            *validate_bounds* is True.
 
         Raises
         ------
@@ -947,14 +942,13 @@ class ParameterSpace:
             written before the refusal stay written; the next ``set_values``
             writes every value again.
         """
-        self._set_values(assignment, validate_bounds=validate_bounds, tol=tol)
+        self._set_values(assignment, validate_bounds=validate_bounds)
 
     def _set_values(
         self,
         assignment: Mapping[str, Any],
         *,
         validate_bounds: bool = False,
-        tol: float | npt.ArrayLike = 0.0,
     ) -> dict[str, Any]:
         """Write parameters and return the resolved physical assignment."""
         if not isinstance(assignment, Mapping):
@@ -966,12 +960,11 @@ class ParameterSpace:
             )
         all_values = self.resolve(assignment)
         if validate_bounds:
-            tol_arr = np.broadcast_to(np.asarray(tol, dtype=float), self.n_parameters)
-            for i, p in enumerate(self._parameters):
+            for p in self._parameters:
                 if not isinstance(p, RangedParameter):
                     continue
                 value = float(all_values[p.name])
-                if not (p.lb - tol_arr[i] <= value <= p.ub + tol_arr[i]):
+                if not (p.lb <= value <= p.ub):
                     raise ValueError("Values violate bound constraints.")
 
         # Validate every value before the first write, so a rejected value
