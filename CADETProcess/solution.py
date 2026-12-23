@@ -41,7 +41,7 @@ import numpy.typing as npt
 from scipy import integrate
 from scipy.interpolate import PchipInterpolator
 
-from CADETProcess import CADETProcessError, plotting, smoothing, transform
+from CADETProcess import CADETProcessError, plotting, smoothing
 from CADETProcess.dataStructure import (
     SizedNdArray,
     String,
@@ -51,6 +51,7 @@ from CADETProcess.dataStructure import (
     Vector,
 )
 from CADETProcess.dynamicEvents import TimeLine
+from CADETProcess.parameter_space.normalize import LinearNormalizer
 from CADETProcess.processModel import ComponentSystem
 
 __all__ = [
@@ -326,7 +327,7 @@ class SolutionIO(SolutionBase):
         # A flat component (e.g. a protein that never elutes) has no span;
         # use a unit span so it normalizes to zero instead of 0/0 = NaN.
         ub = np.where(ub > lb, ub, lb + 1)
-        self.transform = transform.NormLinearTransformer(
+        self.transform = LinearNormalizer(
             lb,
             ub,
             allow_extended_input=True,
@@ -354,7 +355,7 @@ class SolutionIO(SolutionBase):
         """SolutionIO: Normalize the solution using the transformation function."""
         solution = copy.deepcopy(self)
 
-        solution.solution = self.transform.transform(self.solution)
+        solution.solution = self.transform.normalize(self.solution)
         solution.update_solution()
 
         return solution
