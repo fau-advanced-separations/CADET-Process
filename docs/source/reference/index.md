@@ -24,7 +24,6 @@ While we try our best to keep everything stable, changes in the API can occur at
 - {mod}`CADETProcess.performance`
 - {mod}`CADETProcess.plotting`
 - {mod}`CADETProcess.smoothing`
-- {mod}`CADETProcess.transform`
 - {mod}`CADETProcess.modelBuilder`
 - {mod}`CADETProcess.equilibria`
 - {mod}`CADETProcess.tools`
