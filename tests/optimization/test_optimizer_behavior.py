@@ -12,6 +12,7 @@ from CADETProcess.optimization import (
     OptimizerBase,
     TrustConstr,
 )
+from CADETProcess.optimization.pymooAdapter import RepairIndividuals
 
 skip_ipopt = False
 try:
@@ -65,6 +66,8 @@ EXCLUDE_COMBINATIONS = [
 # this helps to test optimizers for hard problems
 NON_DEFAULT_PARAMETERS = [
     (U_NSGA3, NonlinearConstraintsMooTestProblem, {"pop_size": 300, "n_max_gen": 100, "n_ref_dirs": 100}),  # noqa: E501
+    # At 20 generations this fixture misses the reference front with seeded repairs.
+    (U_NSGA3, LinearNonlinearConstraintsMooTestProblem, {"n_max_gen": 50}),
     (U_NSGA3, Rosenbrock, {"pop_size": 300, "n_max_gen": 20}),
     # initial_tr_radius=1.0 fills the entire [0,1] normalized space; reduce to 0.01
     # so COBYQA takes small enough steps to follow the constraint-active path to the bound.
@@ -85,6 +88,14 @@ def set_non_default_parameters(optimizer, problem):
             # override default parameters of the optimizer
             for pk, pv in params.items():
                 setattr(optimizer, pk, pv)
+
+    if (
+        isinstance(optimizer, COBYQA)
+        and isinstance(problem, LinearConstraintsSooTestProblem)
+        and problem.variables[0].normalization == "linear"
+    ):
+        # The normalized fixture stalls short of the optimum at radius 0.01.
+        optimizer.initial_tr_radius = 0.03
 
 
 class COBYLA(COBYLA):
@@ -124,6 +135,32 @@ class U_NSGA3(U_NSGA3):
     cv_nonlincon_tol = CV_NONLINCON_TOL
     pop_size = 100
     n_max_gen = 20  # before used 100 generations --> this did not improve the fit
+
+
+def test_pymoo_repair_replays_seeded_samples(monkeypatch):
+    problem = LinearNonlinearConstraintsMooTestProblem(use_diskcache=False)
+    proposal = np.asarray(problem.transform([[1.0, 0.0]]))
+    sample = problem.create_initial_values
+    seeds = []
+
+    def record_seed(*args, seed=None, **kwargs):
+        assert seed is not None
+        seeds.append(seed)
+        return sample(*args, seed=seed, **kwargs)
+
+    monkeypatch.setattr(problem, "create_initial_values", record_seed)
+    first = RepairIndividuals(U_NSGA3(), problem)
+    second = RepairIndividuals(U_NSGA3(), problem)
+
+    for _ in range(2):
+        result = first._do(None, proposal.copy())
+        replay = second._do(None, proposal.copy())
+        np.testing.assert_array_equal(result, replay)
+        assert not np.array_equal(result, proposal)
+
+    assert seeds[0] == seeds[1]
+    assert seeds[2] == seeds[3]
+    assert seeds[0] != seeds[2]
 
 
 # %% Test problem factory
